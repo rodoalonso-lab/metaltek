@@ -1841,6 +1841,7 @@ async function cargarDatosBanco(proveedor, reqObj){
     if(b){
       set('fap-titular', b.titular); set('fap-banco', b.banco);
       set('fap-cuenta', b.cuenta);   set('fap-clabe', b.clabe);
+      set('fap-referencia', b.referencia);
       if(origen) origen.textContent = 'del catálogo de ' + proveedor;
       avisoSinBanco(false);
     } else {
@@ -4031,6 +4032,7 @@ async function confirmarAutorizacion() {
         var _datos = {
           titular: pago.titular||null, banco: pago.banco||null,
           cuenta: pago.cuenta||null,   clabe: pago.clabe||null,
+          referencia: pago.referencia||null,
           updated_at: new Date().toISOString()
         };
         var _pv = encodeURIComponent(window._autorizarProveedor);
