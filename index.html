@@ -12012,10 +12012,25 @@ return { montar:montar, calcular:calcular, recargar:function(){
   // PNG de verdad y se pueda compartir por WhatsApp, no una captura de
   // pantalla recortada a mano.
   // Equipo Daniel y Equipo David van como grupo; el resto, individual.
-  var EQUIPOS_GRUPO = ['EQUIPO DANIEL','EQUIPO DAVID','TALLER ESTRUCTURA'];
-
+  // Qué equipos salen como grupo y con qué marca lo decide cat_equipos, no el
+  // código: así se agrega un equipo nuevo (AYVJ, por ejemplo) sin tocar nada.
+  function cfgEquipo(eq){
+    var k = String(eq||'').toUpperCase().trim();
+    var c = (equiposData||[]).find(function(x){
+      return String(x.nombre).toUpperCase().trim() === k;
+    });
+    return c || null;
+  }
   function esGrupo(eq){
-    return EQUIPOS_GRUPO.indexOf(String(eq||'').toUpperCase().trim()) >= 0;
+    var c = cfgEquipo(eq);
+    return !!(c && c.es_grupo);
+  }
+  function marcaDe(eq){
+    var c = cfgEquipo(eq);
+    return {
+      nombre: (c && c.marca) || 'PROCEPAL',
+      logo:   (c && c.logo_b64) || logoProcepal()
+    };
   }
 
   // Agrupa los renglones de la semana en "destinatarios": un grupo por
@@ -12070,6 +12085,7 @@ return { montar:montar, calcular:calcular, recargar:function(){
   function dibujarComprobante(dest, cb){
     var T = totales(dest.rows);
     var esG = dest.tipo === 'grupo';
+    var marca = marcaDe(esG ? dest.nombre : dest.equipo);
 
     var COLS = columnasConMonto(dest.rows);
     var W = COLS.reduce(function(a,c){ return a + c.w; }, 0) + 48;
@@ -12103,7 +12119,7 @@ return { montar:montar, calcular:calcular, recargar:function(){
       g.fillText('NÓMINA SEMANAL', xTxt, anchoLogo ? 55 : 42);
       if(!anchoLogo){
         g.fillStyle = TEXTO; g.font = '800 24px Barlow, sans-serif';
-        g.fillText('PROCEPAL', 24, 38);
+        g.fillText(marca.nombre, 24, 38);
       }
       g.fillStyle = TEXTO;
       g.font = '800 19px Barlow, sans-serif';
@@ -12192,13 +12208,13 @@ return { montar:montar, calcular:calcular, recargar:function(){
       g.fillText('Generado ' + new Date().toLocaleDateString('es-MX',
                  {day:'2-digit',month:'long',year:'numeric'}), 24, H-16);
       g.textAlign = 'right';
-      g.fillText('PROCEPAL', W-24, H-16);
+      g.fillText(marca.nombre, W-24, H-16);
       g.textAlign = 'left';
 
       cb(cv);
     };
 
-    var logo = logoProcepal();
+    var logo = marca.logo;
     if(logo){
       var img = new Image();
       img.onload = function(){
@@ -12210,7 +12226,7 @@ return { montar:montar, calcular:calcular, recargar:function(){
         if(g.roundRect) g.restore();
         pintaResto(ww);
       };
-      img.onerror = function(){ pintaResto(0); };
+      img.onerror = function(){ pintaResto(0); };   // sin logo, sale el nombre
       img.src = logo;
     } else pintaResto(0);
   }
@@ -12243,8 +12259,9 @@ return { montar:montar, calcular:calcular, recargar:function(){
   }
 
   // ── Hoja de comprobantes ──
-  NOM.comprobantes = function(){
+  NOM.comprobantes = async function(){
     if(!NOM.sem || !NOM.rows.length){ showToast('No hay nómina en esta semana', true); return; }
+    if(!(equiposData||[]).length) await cargarEquipos();
     var dests = destinatarios();
     var prev = $('nom-compro'); if(prev) prev.remove();
 
@@ -12306,7 +12323,8 @@ return { montar:montar, calcular:calcular, recargar:function(){
   };
 
   function mostrarComprobante(cv, dest){
-    var nombreArch = 'Nomina_SEM' + NOM.sem.semana + '_' +
+    var _m = marcaDe(dest.tipo==='grupo' ? dest.nombre : dest.equipo);
+    var nombreArch = _m.nombre + '_Nomina_SEM' + NOM.sem.semana + '_' +
       String(dest.nombre).replace(/[^A-Za-z0-9]+/g,'_') + '.png';
 
     var d = document.createElement('div');
