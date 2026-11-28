@@ -12027,10 +12027,12 @@ return { montar:montar, calcular:calcular, recargar:function(){
   }
   function marcaDe(eq){
     var c = cfgEquipo(eq);
-    return {
-      nombre: (c && c.marca) || 'PROCEPAL',
-      logo:   (c && c.logo_b64) || logoProcepal()
-    };
+    var nom = (c && c.marca) || 'PROCEPAL';
+    // El logo sale de procepal-lib.js por clave de marca; logo_b64 queda como
+    // escape por si algun dia se sube uno desde la app.
+    var lg = (c && c.logo_b64)
+          || (typeof logoDeMarca === 'function' ? logoDeMarca(nom) : logoProcepal());
+    return { nombre: nom, logo: lg };
   }
 
   // Agrupa los renglones de la semana en "destinatarios": un grupo por
