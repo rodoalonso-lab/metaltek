@@ -430,6 +430,12 @@ body.tema-claro .theme-icon-sol{color:var(--accent)}
   font-family:Barlow,sans-serif;cursor:pointer;white-space:nowrap;display:inline-block}
 #cobra-host .cobra-btn:hover{border-color:var(--accent);color:var(--accent)}
 #cobra-host .cobra-btn + .cobra-btn{margin-left:5px}
+
+/* Monto ya dispersado: verde para distinguirlo de un vistazo del que falta */
+#nom-nom-v .nom-pagado{background:rgba(16,185,129,.09)}
+#nom-nom-v .nom-pagado .nom-in{color:#10B981;font-weight:800}
+#nom-nom-v .nom-pagado .nom-in:disabled{color:#10B981;opacity:.85}
+#nom-nom-v tr.nom-cambiado .nom-pagado{background:rgba(16,185,129,.09)}
 </style>
 </head>
 <body>
@@ -11453,6 +11459,8 @@ return { montar:montar, calcular:calcular, recargar:function(){
     COLS.forEach(function(c){
       var v = r[c.k];
       var cls = 'nom-cell';
+      if(c.k === 'tarjeta'   && r.pag_tarjeta)  cls += ' nom-pagado';
+      if(c.k === 'por_pagar' && r.pag_efectivo) cls += ' nom-pagado';
       if(c.calc && forzado(r, c.k)) cls += ' nom-forzado';
       if(c.fuerte) cls += ' nom-fuerte';
       if(c.fijo)   cls += ' nom-fijo';
@@ -11499,6 +11507,11 @@ return { montar:montar, calcular:calcular, recargar:function(){
       var td = inp.closest('td');
       if(td && c.calc) td.classList.toggle('nom-forzado', forzado(r, c.k));
     });
+    // Los montos ya dispersados
+    var tdT = tr.querySelector('[data-k="tarjeta"]');
+    if(tdT && tdT.closest('td')) tdT.closest('td').classList.toggle('nom-pagado', !!r.pag_tarjeta);
+    var tdP = tr.querySelector('[data-k="por_pagar"]');
+    if(tdP && tdP.closest('td')) tdP.closest('td').classList.toggle('nom-pagado', !!r.pag_efectivo);
     tr.classList.toggle('nom-cambiado', cambiado(r));
   }
 
