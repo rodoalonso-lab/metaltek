@@ -431,11 +431,14 @@ body.tema-claro .theme-icon-sol{color:var(--accent)}
 #cobra-host .cobra-btn:hover{border-color:var(--accent);color:var(--accent)}
 #cobra-host .cobra-btn + .cobra-btn{margin-left:5px}
 
-/* Monto ya dispersado: verde para distinguirlo de un vistazo del que falta */
-#nom-nom-v .nom-pagado{background:rgba(16,185,129,.09)}
-#nom-nom-v .nom-pagado .nom-in{color:#10B981;font-weight:800}
-#nom-nom-v .nom-pagado .nom-in:disabled{color:#10B981;opacity:.85}
-#nom-nom-v tr.nom-cambiado .nom-pagado{background:rgba(16,185,129,.09)}
+/* Monto ya dispersado. El verde tiene que separarse del turquesa del acento
+   (#5BC4C0), que es muy parecido: por eso va mas saturado, con fondo propio y
+   una barra lateral. Sin eso, en pantalla oscura no se distinguia. */
+#nom-nom-v .nom-pagado{background:rgba(34,197,94,.20) !important;
+  box-shadow:inset 3px 0 0 #22C55E}
+#nom-nom-v .nom-pagado .nom-in{color:#4ADE80 !important;font-weight:800}
+#nom-nom-v .nom-pagado .nom-in:disabled{color:#4ADE80 !important;opacity:1}
+#nom-nom-v tr.nom-cambiado .nom-pagado{background:rgba(34,197,94,.20) !important}
 </style>
 </head>
 <body>
