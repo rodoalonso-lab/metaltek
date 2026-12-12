@@ -1654,7 +1654,7 @@ let currentUser = null;
 // Override getToken: metalek mantiene currentSession en memoria (no siempre en localStorage)
 function getToken() {
   if (currentSession && currentSession.access_token) return currentSession.access_token;
-  try { const s = JSON.parse(localStorage.getItem('sb-session')||'{}'); if(s.access_token) return s.access_token; } catch(e){}
+  try { const s = JSON.parse(localStorage.getItem('sb-session')||'{}'); if(s.access_token) return s.access_token; } catch(e){ if(typeof logError==='function') logError('metalek#1:getToken',e,{silencioso:true}); else console.error('metalek#1:getToken',e); }
   return SUPABASE_KEY;
 }
 // db() → de procepal-lib.js (usa getToken() sobreescrito arriba)
@@ -1909,12 +1909,12 @@ function toggleFormaPagoAut(){
 async function solicitudPagoPDFMetaltek(reqId){
   var r = (requisicionesData||[]).find(function(x){ return x.id===reqId; });
   if(!r){
-    try { var rr = await db('GET','requisiciones?id=eq.'+reqId+'&select=*'); r = rr && rr[0]; } catch(e){}
+    try { var rr = await db('GET','requisiciones?id=eq.'+reqId+'&select=*'); r = rr && rr[0]; } catch(e){ if(typeof logError==='function') logError('metalek#2:solicitudPagoPDFMetaltek',e,{silencioso:true}); else console.error('metalek#2:solicitudPagoPDFMetaltek',e); }
   }
   if(!r){ showToast('No se encontró la requisición', true); return; }
   var obra = (obrasData||[]).find(function(o){ return o.id===r.obra_id; });
   var items = [];
-  try { items = await db('GET','requisicion_items?requisicion_id=eq.'+reqId+'&order=created_at') || []; } catch(e){}
+  try { items = await db('GET','requisicion_items?requisicion_id=eq.'+reqId+'&order=created_at') || []; } catch(e){ if(typeof logError==='function') logError('metalek#3:solicitudPagoPDFMetaltek',e,{silencioso:true}); else console.error('metalek#3:solicitudPagoPDFMetaltek',e); }
 
   var fp = (r.forma_pago || 'transferencia');
   var b = { titular:r.pago_titular, banco:r.pago_banco, clabe:r.pago_clabe,
@@ -1926,7 +1926,7 @@ async function solicitudPagoPDFMetaltek(reqId){
       var cat = await db('GET','proveedores_bancos?proveedor=eq.'+encodeURIComponent(r.proveedor)+'&limit=1');
       if(cat && cat[0]) b = { titular:cat[0].titular, banco:cat[0].banco,
                               clabe:cat[0].clabe, cuenta:cat[0].cuenta, referencia:b.referencia };
-    } catch(e){}
+    } catch(e){ if(typeof logError==='function') logError('metalek#4:solicitudPagoPDFMetaltek',e,{silencioso:true}); else console.error('metalek#4:solicitudPagoPDFMetaltek',e); }
   }
   var folio = r.folio ? (String(r.folio).indexOf('REQ-')===0 ? r.folio : 'REQ-'+r.folio)
                       : 'REQ-'+String(r.id).slice(0,6).toUpperCase();
@@ -2269,8 +2269,8 @@ async function deleteObra() {
 
   // Verificar registros relacionados antes de borrar
   let numMat = 0, numReq = 0;
-  try { const r = await db('GET', `materiales?obra_id=eq.${id}&select=id`); numMat = r ? r.length : 0; } catch(_){}
-  try { const r = await db('GET', `requisiciones?obra_id=eq.${id}&select=id`); numReq = r ? r.length : 0; } catch(_){}
+  try { const r = await db('GET', `materiales?obra_id=eq.${id}&select=id`); numMat = r ? r.length : 0; } catch(_){ if(typeof logError==='function') logError('metalek#5:deleteObra',_,{silencioso:true}); else console.error('metalek#5:deleteObra',_); }
+  try { const r = await db('GET', `requisiciones?obra_id=eq.${id}&select=id`); numReq = r ? r.length : 0; } catch(_){ if(typeof logError==='function') logError('metalek#6:deleteObra',_,{silencioso:true}); else console.error('metalek#6:deleteObra',_); }
 
   let aviso = '¿Eliminar esta obra? Esta acción no se puede deshacer.';
   if(numMat > 0 || numReq > 0) {
@@ -2294,7 +2294,7 @@ async function deleteObra() {
     if(!res.ok) {
       const texto = await res.text();
       let msg = texto;
-      try { const j = JSON.parse(texto); msg = j.message || j.hint || j.details || texto; } catch(_){}
+      try { const j = JSON.parse(texto); msg = j.message || j.hint || j.details || texto; } catch(_){ if(typeof logError==='function') logError('metalek#7:deleteObra',_,{silencioso:true}); else console.error('metalek#7:deleteObra',_); }
       // FK constraint → instrucción clara
       if(msg.includes('foreign key') || msg.includes('fkey')) {
         showToast('❌ Primero ejecuta el SQL de FK en Supabase (ver instrucciones)', true);
@@ -2760,12 +2760,12 @@ async function showRequisicion(id) {
   if(!r) return;
   const obra=obrasData.find(o=>o.id===r.obra_id);
   let items=[];
-  try { items=await db('GET','requisicion_items?select=*&requisicion_id=eq.'+id) || []; } catch(e){}
+  try { items=await db('GET','requisicion_items?select=*&requisicion_id=eq.'+id) || []; } catch(e){ if(typeof logError==='function') logError('metalek#8:showRequisicion',e,{silencioso:true}); else console.error('metalek#8:showRequisicion',e); }
   let recepciones=[];
-  try { recepciones=await db('GET','recepciones?requisicion_id=eq.'+id+'&order=created_at.asc') || []; } catch(e){}
+  try { recepciones=await db('GET','recepciones?requisicion_id=eq.'+id+'&order=created_at.asc') || []; } catch(e){ if(typeof logError==='function') logError('metalek#9:showRequisicion',e,{silencioso:true}); else console.error('metalek#9:showRequisicion',e); }
   // Reload comparativas if empty to ensure we have data
   if(!comparativasData.length) {
-    try { comparativasData = await db('GET','comparativas?order=created_at.desc') || []; } catch(e){}
+    try { comparativasData = await db('GET','comparativas?order=created_at.desc') || []; } catch(e){ if(typeof logError==='function') logError('metalek#10:showRequisicion',e,{silencioso:true}); else console.error('metalek#10:showRequisicion',e); }
   }
   const comps=comparativasData.filter(c=>c.requisicion_id===id);
 
@@ -2888,7 +2888,7 @@ async function confirmarEliminarReq() {
   btn.textContent = 'Eliminando...'; btn.disabled = true;
   try {
     var recs = [];
-    try { recs = await db('GET','recepciones?requisicion_id=eq.'+reqId) || []; } catch(e){}
+    try { recs = await db('GET','recepciones?requisicion_id=eq.'+reqId) || []; } catch(e){ if(typeof logError==='function') logError('metalek#11:confirmarEliminarReq',e,{silencioso:true}); else console.error('metalek#11:confirmarEliminarReq',e); }
     for(var i=0;i<recs.length;i++){
       var rec = recs[i];
       var mat = materialesData.find(function(m){ return m.nombre&&rec.nombre_material&&m.nombre.toLowerCase()===rec.nombre_material.toLowerCase(); });
@@ -2923,7 +2923,7 @@ async function editarRequisicion(reqId) {
 
   // Load existing items from Supabase
   let existingItems = [];
-  try { existingItems = await db('GET','requisicion_items?select=*&requisicion_id=eq.'+reqId) || []; } catch(e){}
+  try { existingItems = await db('GET','requisicion_items?select=*&requisicion_id=eq.'+reqId) || []; } catch(e){ if(typeof logError==='function') logError('metalek#12:editarRequisicion',e,{silencioso:true}); else console.error('metalek#12:editarRequisicion',e); }
 
   // Set flag so openSheet doesn't wipe the form
   _editingReq = true;
@@ -3023,7 +3023,7 @@ async function saveMovimiento() {
         stock_anterior:m.stock, stock_nuevo:nuevoStock,
         motivo:motivo, usuario:currentUser?.nombre||'—'
       });
-    } catch(e2){}
+    } catch(e2){ if(typeof logError==='function') logError('metalek#13:saveMovimiento',e2,{silencioso:true}); else console.error('metalek#13:saveMovimiento',e2); }
     // ── Egreso automático en finanzas al registrar salida ──
     if(tipo==='salida') {
       try {
@@ -3041,7 +3041,7 @@ async function saveMovimiento() {
             created_by: currentUser ? currentUser.nombre : null
           });
         }
-      } catch(ef){}
+      } catch(ef){ if(typeof logError==='function') logError('metalek#14:saveMovimiento',ef,{silencioso:true}); else console.error('metalek#14:saveMovimiento',ef); }
     }
     m.stock = nuevoStock;
     const label = tipo==='salida'?'📤 Salida':tipo==='ajuste_mas'?'📈 Entrada':'📉 Ajuste';
@@ -3124,7 +3124,7 @@ function getUnidades() {
   try { var extras=JSON.parse(localStorage.getItem('unidades_extra')||'[]'); return _unidadesBase.concat(extras.filter(u=>!_unidadesBase.includes(u))); } catch(e){ return _unidadesBase; }
 }
 function addUnidadExtra(u) {
-  try { var ex=JSON.parse(localStorage.getItem('unidades_extra')||'[]'); if(!ex.includes(u)){ex.push(u);localStorage.setItem('unidades_extra',JSON.stringify(ex));} } catch(e){}
+  try { var ex=JSON.parse(localStorage.getItem('unidades_extra')||'[]'); if(!ex.includes(u)){ex.push(u);localStorage.setItem('unidades_extra',JSON.stringify(ex));} } catch(e){ if(typeof logError==='function') logError('metalek#15:addUnidadExtra',e,{silencioso:true}); else console.error('metalek#15:addUnidadExtra',e); }
 }
 function buildUnidadSelect(id, selected) {
   var units = getUnidades();
@@ -3233,7 +3233,7 @@ async function openCompSheet(reqId) {
   if(rCot&&rCot.estado==='Pendiente') db('PATCH','requisiciones?id=eq.'+reqId,{estado:'En comparativa'}).catch(()=>{});
   // Load items
   var items=[];
-  try{ items=await db('GET','requisicion_items?select=*&requisicion_id=eq.'+reqId)||[]; }catch(e){}
+  try{ items=await db('GET','requisicion_items?select=*&requisicion_id=eq.'+reqId)||[]; }catch(e){ if(typeof logError==='function') logError('metalek#16:openCompSheet',e,{silencioso:true}); else console.error('metalek#16:openCompSheet',e); }
   if(!items.length){
     document.getElementById('fc-items-wrap').innerHTML='<div class="item-sub" style="margin-bottom:12px">Sin materiales registrados</div>';
     return;
@@ -3322,7 +3322,7 @@ async function guardarProveedor(nombre) {
     try {
       var rows = await db('POST','proveedores',{nombre:nombre});
       if(rows && rows[0]) proveedoresData.push(rows[0]);
-    } catch(e) {}
+    } catch(e){ if(typeof logError==='function') logError('metalek#17:guardarProveedor',e,{silencioso:true}); else console.error('metalek#17:guardarProveedor',e); }
   }
 }
 
@@ -3446,7 +3446,7 @@ async function seleccionarCotiz(compId, reqId) {
 async function editarCotiz(compId) {
   let c = comparativasData.find(x=>x.id===compId);
   if(!c) {
-    try { const res = await db('GET','comparativas?id=eq.'+compId); c = res&&res[0]; } catch(e){}
+    try { const res = await db('GET','comparativas?id=eq.'+compId); c = res&&res[0]; } catch(e){ if(typeof logError==='function') logError('metalek#18:editarCotiz',e,{silencioso:true}); else console.error('metalek#18:editarCotiz',e); }
   }
   if(!c) { showToast('No se encontró la cotización',true); return; }
 
@@ -3464,11 +3464,11 @@ async function editarCotiz(compId) {
   openSheet('edit-cotiz');
 
   var items = [];
-  try { items = await db('GET','requisicion_items?select=*&requisicion_id=eq.'+c.requisicion_id) || []; } catch(e){}
+  try { items = await db('GET','requisicion_items?select=*&requisicion_id=eq.'+c.requisicion_id) || []; } catch(e){ if(typeof logError==='function') logError('metalek#19:editarCotiz',e,{silencioso:true}); else console.error('metalek#19:editarCotiz',e); }
 
   // Load comparativa_items first (real saved prices)
   var citems = [];
-  try { citems = await db('GET','comparativa_items?comparativa_id=eq.'+compId+'&order=created_at.asc') || []; } catch(e){}
+  try { citems = await db('GET','comparativa_items?comparativa_id=eq.'+compId+'&order=created_at.asc') || []; } catch(e){ if(typeof logError==='function') logError('metalek#20:editarCotiz',e,{silencioso:true}); else console.error('metalek#20:editarCotiz',e); }
 
   if(!items.length && !citems.length) {
     document.getElementById('ec-items-wrap').innerHTML = `
@@ -3610,7 +3610,7 @@ async function saveEditCotiz() {
       notas:document.getElementById('ec-notas').value.trim()||null
     });
     // Delete old items and save new ones
-    try { await db('DELETE','comparativa_items?comparativa_id=eq.'+compId); } catch(e){}
+    try { await db('DELETE','comparativa_items?comparativa_id=eq.'+compId); } catch(e){ if(typeof logError==='function') logError('metalek#21:saveEditCotiz',e,{silencioso:true}); else console.error('metalek#21:saveEditCotiz',e); }
     const precioInputs = document.querySelectorAll('.ec-precio-unit');
     for(var i=0; i<precioInputs.length; i++){
       const inp = precioInputs[i];
@@ -3686,7 +3686,7 @@ async function autorizarReq(reqId) {
 
   // Obtener cotización seleccionada — siempre fetch fresco de BD
   var freshComps = [];
-  try { freshComps = await db('GET','comparativas?requisicion_id=eq.'+reqId+'&order=created_at.asc') || []; } catch(e){}
+  try { freshComps = await db('GET','comparativas?requisicion_id=eq.'+reqId+'&order=created_at.asc') || []; } catch(e){ if(typeof logError==='function') logError('metalek#22:autorizarReq',e,{silencioso:true}); else console.error('metalek#22:autorizarReq',e); }
   // Actualizar cache global con los datos frescos de este req
   if(freshComps.length) {
     comparativasData = (comparativasData||[]).filter(function(c){ return c.requisicion_id!==reqId; }).concat(freshComps);
@@ -4001,7 +4001,7 @@ async function confirmarAutorizacion() {
           return pNorm.split(' ').filter(Boolean).every(function(w){ return gestionNorm.indexOf(w) !== -1; });
         });
         if(match) gestionNorm = match.nombre.toUpperCase().trim();
-      } catch(e){}
+      } catch(e){ if(typeof logError==='function') logError('metalek#23:fmt',e,{silencioso:true}); else console.error('metalek#23:fmt',e); }
       var cxpPayload = {
         proveedor:         window._autorizarProveedor || '',
         obra_id:           reqFull.obra_id   || null,
@@ -4096,7 +4096,7 @@ async function openRecepSheet(reqId) {
     try {
       var recsAll = await db('GET','recepciones?select=recibio&order=created_at.desc&limit=100') || [];
       nombresRecibio = [...new Set(recsAll.map(function(r){ return r.recibio; }).filter(Boolean))];
-    } catch(e){}
+    } catch(e){ if(typeof logError==='function') logError('metalek#24:openRecepSheet',e,{silencioso:true}); else console.error('metalek#24:openRecepSheet',e); }
     var todosNombres = [...new Set([...nombresRecibio, ...nombresTrabs])];
     dl.innerHTML = todosNombres.map(function(n){ return '<option value="'+n+'">'; }).join('');
   }
@@ -4228,7 +4228,7 @@ async function saveRecepcion() {
           });
           if(newMat&&newMat[0]) materialesData.push(newMat[0]);
           showToast('✅ Material "'+material+'" agregado al catálogo');
-        } catch(e2){}
+        } catch(e2){ if(typeof logError==='function') logError('metalek#25:saveRecepcion',e2,{silencioso:true}); else console.error('metalek#25:saveRecepcion',e2); }
       }
     }
     var parcialChk=document.getElementById('frec-parcial');
@@ -4392,7 +4392,7 @@ async function loadTareas(){
   try{ etapasData=await db('GET','etapas_tipo_obra?order=orden')||[]; }catch(e){ etapasData=[]; }
   try{ tareasData=await db('GET','tareas_etapa?order=created_at')||[]; }catch(e){ tareasData=[]; }
   try{ subtareasData=await db('GET','subtareas?order=created_at')||[]; }catch(e){ subtareasData=[]; }
-  try{ if(curTTab===0) renderTObras(); else renderTPlant(); }catch(e){}
+  try{ if(curTTab===0) renderTObras(); else renderTPlant(); }catch(e){ if(typeof logError==='function') logError('metalek#26:loadTareas',e,{silencioso:true}); else console.error('metalek#26:loadTareas',e); }
 }
 
 function setTTab(n){
@@ -6222,7 +6222,7 @@ function showTab(tabId) {
     showToast('Sin acceso a este módulo', true); return;
   }
   currentTab = tabId;
-  try { sessionStorage.setItem('currentTab', tabId); } catch(e){}
+  try { sessionStorage.setItem('currentTab', tabId); } catch(e){ if(typeof logError==='function') logError('metalek#27:showTab',e,{silencioso:true}); else console.error('metalek#27:showTab',e); }
   document.querySelectorAll('.screen').forEach(s=>s.classList.remove('active'));
   document.querySelectorAll('.tab').forEach(t=>t.classList.remove('active'));
   document.getElementById('screen-'+tabId).classList.add('active');
@@ -6275,7 +6275,7 @@ async function doRefresh() {
 // ── Helpers de sesión ──────────────────────────────
 function _showLoginScreen(motivo) {
   // Limpia sesión persistida y muestra login con mensaje amigable si hay motivo
-  try { localStorage.removeItem('sb-session'); } catch(e2){}
+  try { localStorage.removeItem('sb-session'); } catch(e2){ if(typeof logError==='function') logError('metalek#28:_showLoginScreen',e2,{silencioso:true}); else console.error('metalek#28:_showLoginScreen',e2); }
   currentSession = null; currentUser = null;
   document.getElementById('login-screen').style.display = 'flex';
   document.getElementById('app').style.display = 'none';
@@ -6302,7 +6302,7 @@ async function _refreshSession(sess) {
 
 (async function(){
   var saved = null;
-  try { saved = localStorage.getItem('sb-session'); } catch(e){}
+  try { saved = localStorage.getItem('sb-session'); } catch(e){ if(typeof logError==='function') logError('metalek#29:_refreshSession',e,{silencioso:true}); else console.error('metalek#29:_refreshSession',e); }
 
   if(!saved) {
     // Sin sesión guardada → pantalla de login directamente
@@ -6326,7 +6326,7 @@ async function _refreshSession(sess) {
 
   try {
     currentSession = data;
-    try { localStorage.setItem('sb-session', JSON.stringify(data)); } catch(e2){}
+    try { localStorage.setItem('sb-session', JSON.stringify(data)); } catch(e2){ if(typeof logError==='function') logError('metalek#30:_refreshSession',e2,{silencioso:true}); else console.error('metalek#30:_refreshSession',e2); }
 
     // Cargar user_profiles para nombre, rol y permisos (fuente principal)
     var upRes2 = await fetch(SUPABASE_URL+'/rest/v1/user_profiles?id=eq.'+data.user.id+'&select=nombre,rol,apps,activo,permisos', {
@@ -6435,10 +6435,10 @@ async function generarPDFCotizacion(compId) {
   const r = requisicionesData.find(x=>x.id===c.requisicion_id);
   const obra = r ? obrasData.find(o=>o.id===r.obra_id) : null;
   var citems = [];
-  try { citems = await db('GET','comparativa_items?comparativa_id=eq.'+compId+'&order=created_at.asc') || []; } catch(e){}
+  try { citems = await db('GET','comparativa_items?comparativa_id=eq.'+compId+'&order=created_at.asc') || []; } catch(e){ if(typeof logError==='function') logError('metalek#31:generarPDFCotizacion',e,{silencioso:true}); else console.error('metalek#31:generarPDFCotizacion',e); }
   var reqItems = [];
   if(!citems.length && c.requisicion_id) {
-    try { reqItems = await db('GET','requisicion_items?requisicion_id=eq.'+c.requisicion_id+'&order=created_at.asc') || []; } catch(e){}
+    try { reqItems = await db('GET','requisicion_items?requisicion_id=eq.'+c.requisicion_id+'&order=created_at.asc') || []; } catch(e){ if(typeof logError==='function') logError('metalek#32:generarPDFCotizacion',e,{silencioso:true}); else console.error('metalek#32:generarPDFCotizacion',e); }
   }
   const now = new Date().toLocaleDateString('es-MX',{day:'2-digit',month:'long',year:'numeric'});
   const folio = r ? fmtFolio(r) : '—';
@@ -6538,9 +6538,9 @@ async function generarPDFRequisicion(reqId) {
 
   const obra = obrasData.find(o => o.id === r.obra_id);
   let items = [];
-  try { items = await db('GET', 'requisicion_items?select=*&requisicion_id=eq.' + reqId) || []; } catch(e){}
+  try { items = await db('GET', 'requisicion_items?select=*&requisicion_id=eq.' + reqId) || []; } catch(e){ if(typeof logError==='function') logError('metalek#33:generarPDFRequisicion',e,{silencioso:true}); else console.error('metalek#33:generarPDFRequisicion',e); }
   let recepciones = [];
-  try { recepciones = await db('GET', 'recepciones?requisicion_id=eq.' + reqId + '&order=created_at.asc') || []; } catch(e){}
+  try { recepciones = await db('GET', 'recepciones?requisicion_id=eq.' + reqId + '&order=created_at.asc') || []; } catch(e){ if(typeof logError==='function') logError('metalek#34:generarPDFRequisicion',e,{silencioso:true}); else console.error('metalek#34:generarPDFRequisicion',e); }
   const comps = comparativasData.filter(c => c.requisicion_id === reqId);
   const compSel = comps.find(c => c.seleccionado);
 
@@ -6900,7 +6900,7 @@ aplicarTemaGuardado();
 
   async function _load(){
     _myName=_getMe(); _isAdmin=_isAdminUser();
-    try{var r=await fetch(_buildUrl(null),{headers:_hdr()});var m=await r.json();if(!Array.isArray(m))return;_msgs=m;if(m.length)_lastTs=m[m.length-1].created_at;_render();}catch(e){}
+    try{var r=await fetch(_buildUrl(null),{headers:_hdr()});var m=await r.json();if(!Array.isArray(m))return;_msgs=m;if(m.length)_lastTs=m[m.length-1].created_at;_render();}catch(e){ if(typeof logError==='function') logError('metalek#35:_load',e,{silencioso:true}); else console.error('metalek#35:_load',e); }
   }
   async function _pollFn(){
     _myName=_getMe(); _isAdmin=_isAdminUser();
@@ -6917,7 +6917,7 @@ aplicarTemaGuardado();
       } else {
         _render();
       }
-    }catch(e){}
+    }catch(e){ if(typeof logError==='function') logError('metalek#36:_pollFn',e,{silencioso:true}); else console.error('metalek#36:_pollFn',e); }
   }
 
   function toggleChatPanel(){
@@ -6958,7 +6958,7 @@ aplicarTemaGuardado();
     var ck=isMine?'<span style="font-size:10px;margin-left:3px;'+(m.leido_at?'color:#4D8EFF':'color:#94a3b8')+'">'+(m.leido_at?'✓✓':'✓')+'</span>':'';
     return '<div class="chat-msg '+(isMine?'mine':'other')+'"><div class="msg-meta">'+_e(label)+' · '+ts+ck+'</div>'+img+txt+'</div>';
   }
-  async function _markRead(qf,lt){var now=new Date().toISOString();_msgs.forEach(function(m){if(lt(m)&&!m.leido_at)m.leido_at=now;});try{await fetch(SUPABASE_URL+'/rest/v1/chat_mensajes?'+qf+'&leido_at=is.null',{method:'PATCH',headers:Object.assign({'Content-Type':'application/json','Prefer':'return=minimal'},_hdr()),body:JSON.stringify({leido_at:now})});}catch(e){}}
+  async function _markRead(qf,lt){var now=new Date().toISOString();_msgs.forEach(function(m){if(lt(m)&&!m.leido_at)m.leido_at=now;});try{await fetch(SUPABASE_URL+'/rest/v1/chat_mensajes?'+qf+'&leido_at=is.null',{method:'PATCH',headers:Object.assign({'Content-Type':'application/json','Prefer':'return=minimal'},_hdr()),body:JSON.stringify({leido_at:now})});}catch(e){ if(typeof logError==='function') logError('metalek#37:_markRead',e,{silencioso:true}); else console.error('metalek#37:_markRead',e); }}
 
   // ── RENDER principal ───────────────────────────────────
   function _render(){
@@ -6977,7 +6977,7 @@ aplicarTemaGuardado();
     _msgs.forEach(function(m){
       var person=_isAdminMsg(m)?m.para:m.usuario;
       if(!person)return;
-      if(!map[person]){var _lr=null;try{_lr=localStorage.getItem('_cr_'+CHAT_APP+'_'+person);}catch(e){}map[person]={last:'',ts:'',unread:0,_lr:_lr};}
+      if(!map[person]){var _lr=null;try{_lr=localStorage.getItem('_cr_'+CHAT_APP+'_'+person);}catch(e){ if(typeof logError==='function') logError('metalek#38:_renderInbox',e,{silencioso:true}); else console.error('metalek#38:_renderInbox',e); }map[person]={last:'',ts:'',unread:0,_lr:_lr};}
       map[person].last=m.imagen_url?'📷 Imagen':(m.mensaje||'');map[person].ts=m.created_at;
       if(!_isAdminMsg(m)&&(!map[person]._lr||m.created_at>map[person]._lr))map[person].unread++;
     });
@@ -7010,15 +7010,15 @@ aplicarTemaGuardado();
     el.innerHTML=hdr+msgs.map(function(m){return _msgBubble(m,_isAdminMsg(m),_isAdminMsg(m)?'Tú':m.usuario);}).join('');
     el.scrollTop=el.scrollHeight;
     setTimeout(function(){var i=document.getElementById('chat-input');if(i)i.focus();},100);
-    try{localStorage.setItem('_cr_'+CHAT_APP+'_'+person,new Date().toISOString());}catch(e){}
+    try{localStorage.setItem('_cr_'+CHAT_APP+'_'+person,new Date().toISOString());}catch(e){ if(typeof logError==='function') logError('metalek#39:_renderConv',e,{silencioso:true}); else console.error('metalek#39:_renderConv',e); }
     _markRead('usuario=eq.'+encodeURIComponent(person)+'&para=is.null',function(m){return m.usuario===person&&!m.para;});
   }
 
   window._chatConv=function(p){_selUser=p;_renderConv(p);};
   window._chatBack=function(){_selUser=null;_renderInbox();};
   (function(){var inp=document.getElementById('chat-input');if(!inp)return;inp.addEventListener('paste',function(e){var items=(e.clipboardData||window.clipboardData||{}).items||[];for(var i=0;i<items.length;i++){if(items[i].kind==='file'&&items[i].type.indexOf('image')!==-1){e.preventDefault();var f=items[i].getAsFile();if(f)uploadChatImg(f);break;}}});})();
-  (function(){var b=document.getElementById('chat-bubble');if(!b)return;try{var sl=localStorage.getItem('_cbL'),st=localStorage.getItem('_cbT');if(sl&&st){b.style.left=sl;b.style.top=st;b.style.right='auto';b.style.bottom='auto';}}catch(e){}var sx,sy,mv,_lt=0;function _drag(cx,cy){b.style.cursor='grabbing';var x=Math.max(0,Math.min(window.innerWidth-b.offsetWidth,cx-sx));var y=Math.max(0,Math.min(window.innerHeight-b.offsetHeight,cy-sy));b.style.left=x+'px';b.style.top=y+'px';b.style.right='auto';b.style.bottom='auto';}b.addEventListener('mousedown',function(e){if(e.button!==0)return;if(Date.now()-_lt<600)return;e.preventDefault();mv=false;sx=e.clientX-b.getBoundingClientRect().left;sy=e.clientY-b.getBoundingClientRect().top;function mm(e2){mv=true;_drag(e2.clientX,e2.clientY);}function mu(){document.removeEventListener('mousemove',mm);document.removeEventListener('mouseup',mu);b.style.cursor='grab';if(mv){try{localStorage.setItem('_cbL',b.style.left);localStorage.setItem('_cbT',b.style.top);}catch(e){}}else{toggleChatPanel();}}document.addEventListener('mousemove',mm);document.addEventListener('mouseup',mu);});b.addEventListener('touchstart',function(e){_lt=Date.now();var t=e.touches[0];mv=false;sx=t.clientX-b.getBoundingClientRect().left;sy=t.clientY-b.getBoundingClientRect().top;function tm(e2){e2.preventDefault();mv=true;var t2=e2.touches[0];_drag(t2.clientX,t2.clientY);}function tu(){document.removeEventListener('touchmove',tm);document.removeEventListener('touchend',tu);if(mv){try{localStorage.setItem('_cbL',b.style.left);localStorage.setItem('_cbT',b.style.top);}catch(e){}}else{toggleChatPanel();}}document.addEventListener('touchmove',tm,{passive:false});document.addEventListener('touchend',tu);},{passive:true});b.style.cursor='grab';})();
-  (function(){var p=document.getElementById('chat-panel'),h=document.getElementById('chat-panel-header');if(!p||!h)return;try{var pl=localStorage.getItem('_cpL'),pt=localStorage.getItem('_cpT');if(pl&&pt){p.style.left=pl;p.style.top=pt;p.style.right='auto';p.style.bottom='auto';}}catch(e){}h.style.cursor='move';var sx,sy;h.addEventListener('mousedown',function(e){if(e.button!==0)return;e.preventDefault();var r=p.getBoundingClientRect();sx=e.clientX-r.left;sy=e.clientY-r.top;var mv=false;function mm(e2){mv=true;var x=Math.max(0,Math.min(window.innerWidth-p.offsetWidth,e2.clientX-sx));var y=Math.max(0,Math.min(window.innerHeight-p.offsetHeight,e2.clientY-sy));p.style.left=x+'px';p.style.top=y+'px';p.style.right='auto';p.style.bottom='auto';}function mu(){document.removeEventListener('mousemove',mm);document.removeEventListener('mouseup',mu);if(mv){try{localStorage.setItem('_cpL',p.style.left);localStorage.setItem('_cpT',p.style.top);}catch(e){}}}document.addEventListener('mousemove',mm);document.addEventListener('mouseup',mu);});h.addEventListener('touchstart',function(e){var t=e.touches[0],r=p.getBoundingClientRect();sx=t.clientX-r.left;sy=t.clientY-r.top;var mv=false;function tm(e2){e2.preventDefault();mv=true;var t2=e2.touches[0];var x=Math.max(0,Math.min(window.innerWidth-p.offsetWidth,t2.clientX-sx));var y=Math.max(0,Math.min(window.innerHeight-p.offsetHeight,t2.clientY-sy));p.style.left=x+'px';p.style.top=y+'px';p.style.right='auto';p.style.bottom='auto';}function tu(){document.removeEventListener('touchmove',tm);document.removeEventListener('touchend',tu);if(mv){try{localStorage.setItem('_cpL',p.style.left);localStorage.setItem('_cpT',p.style.top);}catch(e){}}}document.addEventListener('touchmove',tm,{passive:false});document.addEventListener('touchend',tu);},{passive:true});})();
+  (function(){var b=document.getElementById('chat-bubble');if(!b)return;try{var sl=localStorage.getItem('_cbL'),st=localStorage.getItem('_cbT');if(sl&&st){b.style.left=sl;b.style.top=st;b.style.right='auto';b.style.bottom='auto';}}catch(e){ if(typeof logError==='function') logError('metalek#40:window._chatBack',e,{silencioso:true}); else console.error('metalek#40:window._chatBack',e); }var sx,sy,mv,_lt=0;function _drag(cx,cy){b.style.cursor='grabbing';var x=Math.max(0,Math.min(window.innerWidth-b.offsetWidth,cx-sx));var y=Math.max(0,Math.min(window.innerHeight-b.offsetHeight,cy-sy));b.style.left=x+'px';b.style.top=y+'px';b.style.right='auto';b.style.bottom='auto';}b.addEventListener('mousedown',function(e){if(e.button!==0)return;if(Date.now()-_lt<600)return;e.preventDefault();mv=false;sx=e.clientX-b.getBoundingClientRect().left;sy=e.clientY-b.getBoundingClientRect().top;function mm(e2){mv=true;_drag(e2.clientX,e2.clientY);}function mu(){document.removeEventListener('mousemove',mm);document.removeEventListener('mouseup',mu);b.style.cursor='grab';if(mv){try{localStorage.setItem('_cbL',b.style.left);localStorage.setItem('_cbT',b.style.top);}catch(e){ if(typeof logError==='function') logError('metalek#41:mu',e,{silencioso:true}); else console.error('metalek#41:mu',e); }}else{toggleChatPanel();}}document.addEventListener('mousemove',mm);document.addEventListener('mouseup',mu);});b.addEventListener('touchstart',function(e){_lt=Date.now();var t=e.touches[0];mv=false;sx=t.clientX-b.getBoundingClientRect().left;sy=t.clientY-b.getBoundingClientRect().top;function tm(e2){e2.preventDefault();mv=true;var t2=e2.touches[0];_drag(t2.clientX,t2.clientY);}function tu(){document.removeEventListener('touchmove',tm);document.removeEventListener('touchend',tu);if(mv){try{localStorage.setItem('_cbL',b.style.left);localStorage.setItem('_cbT',b.style.top);}catch(e){ if(typeof logError==='function') logError('metalek#42:tu',e,{silencioso:true}); else console.error('metalek#42:tu',e); }}else{toggleChatPanel();}}document.addEventListener('touchmove',tm,{passive:false});document.addEventListener('touchend',tu);},{passive:true});b.style.cursor='grab';})();
+  (function(){var p=document.getElementById('chat-panel'),h=document.getElementById('chat-panel-header');if(!p||!h)return;try{var pl=localStorage.getItem('_cpL'),pt=localStorage.getItem('_cpT');if(pl&&pt){p.style.left=pl;p.style.top=pt;p.style.right='auto';p.style.bottom='auto';}}catch(e){ if(typeof logError==='function') logError('metalek#43:tu',e,{silencioso:true}); else console.error('metalek#43:tu',e); }h.style.cursor='move';var sx,sy;h.addEventListener('mousedown',function(e){if(e.button!==0)return;e.preventDefault();var r=p.getBoundingClientRect();sx=e.clientX-r.left;sy=e.clientY-r.top;var mv=false;function mm(e2){mv=true;var x=Math.max(0,Math.min(window.innerWidth-p.offsetWidth,e2.clientX-sx));var y=Math.max(0,Math.min(window.innerHeight-p.offsetHeight,e2.clientY-sy));p.style.left=x+'px';p.style.top=y+'px';p.style.right='auto';p.style.bottom='auto';}function mu(){document.removeEventListener('mousemove',mm);document.removeEventListener('mouseup',mu);if(mv){try{localStorage.setItem('_cpL',p.style.left);localStorage.setItem('_cpT',p.style.top);}catch(e){ if(typeof logError==='function') logError('metalek#44:mu',e,{silencioso:true}); else console.error('metalek#44:mu',e); }}}document.addEventListener('mousemove',mm);document.addEventListener('mouseup',mu);});h.addEventListener('touchstart',function(e){var t=e.touches[0],r=p.getBoundingClientRect();sx=t.clientX-r.left;sy=t.clientY-r.top;var mv=false;function tm(e2){e2.preventDefault();mv=true;var t2=e2.touches[0];var x=Math.max(0,Math.min(window.innerWidth-p.offsetWidth,t2.clientX-sx));var y=Math.max(0,Math.min(window.innerHeight-p.offsetHeight,t2.clientY-sy));p.style.left=x+'px';p.style.top=y+'px';p.style.right='auto';p.style.bottom='auto';}function tu(){document.removeEventListener('touchmove',tm);document.removeEventListener('touchend',tu);if(mv){try{localStorage.setItem('_cpL',p.style.left);localStorage.setItem('_cpT',p.style.top);}catch(e){ if(typeof logError==='function') logError('metalek#45:tu',e,{silencioso:true}); else console.error('metalek#45:tu',e); }}}document.addEventListener('touchmove',tm,{passive:false});document.addEventListener('touchend',tu);},{passive:true});})();
   (function(){document.addEventListener('click',function(e){if(!_open)return;var p=document.getElementById('chat-panel'),b=document.getElementById('chat-bubble');if(p&&!p.contains(e.target)&&b&&!b.contains(e.target))toggleChatPanel();},true);})();
 
   // ── EQUIPO: hilo privado con el admin ──────────────────
@@ -7991,7 +7991,7 @@ function montarZoom(){
   var arr=null;
   svg.addEventListener('pointerdown', function(ev){
     arr=zPunto(svg,ev); svg.classList.add('agarrando');
-    try{ svg.setPointerCapture(ev.pointerId); }catch(e){}
+    try{ svg.setPointerCapture(ev.pointerId); }catch(e){ if(typeof logError==='function') logError('metalek#46:montarZoom',e,{silencioso:true}); else console.error('metalek#46:montarZoom',e); }
   });
   svg.addEventListener('pointermove', function(ev){
     if(!arr) return;
@@ -8578,14 +8578,14 @@ function guardarDestino(){
       cli: val('dPreCli')||'', obra: val('dPreObra')||'',
       nom: val('dPreNom')||'', pre: PRE?PRE.id:''
     }));
-  } catch(e){}   // modo privado o cuota llena: no es motivo para romper nada
+  } catch(e){ if(typeof logError==='function') logError('metalek#47:guardarDestino',e,{silencioso:true}); else console.error('metalek#47:guardarDestino',e); }   // modo privado o cuota llena: no es motivo para romper nada
 }
-function olvidarDestino(){ try{ localStorage.removeItem(LLAVE_DESTINO); }catch(e){} }
+function olvidarDestino(){ try{ localStorage.removeItem(LLAVE_DESTINO); }catch(e){ if(typeof logError==='function') logError('metalek#48:olvidarDestino',e,{silencioso:true}); else console.error('metalek#48:olvidarDestino',e); } }
 
 function restaurarDestino(){
   if(PRE) return Promise.resolve();          // ya hay algo abierto, no lo pises
   var d=null;
-  try { d=JSON.parse(localStorage.getItem(LLAVE_DESTINO)||'null'); } catch(e){}
+  try { d=JSON.parse(localStorage.getItem(LLAVE_DESTINO)||'null'); } catch(e){ if(typeof logError==='function') logError('metalek#49:restaurarDestino',e,{silencioso:true}); else console.error('metalek#49:restaurarDestino',e); }
   if(!d) return Promise.resolve();
 
   // El cliente o la obra pudieron borrarse desde la última vez: sólo se
@@ -9407,7 +9407,7 @@ function borrarPre(id){
     return db('DELETE','canc_presupuestos?id=eq.'+id).then(function(){
       // si era la recordada, olvidarla: si no, al recargar se intenta reabrir
       // una cotización que ya no existe
-      var d=null; try{ d=JSON.parse(localStorage.getItem(LLAVE_DESTINO)||'null'); }catch(e){}
+      var d=null; try{ d=JSON.parse(localStorage.getItem(LLAVE_DESTINO)||'null'); }catch(e){ if(typeof logError==='function') logError('metalek#50:borrarPre',e,{silencioso:true}); else console.error('metalek#50:borrarPre',e); }
       if(d && d.pre===id) olvidarDestino();
       if(PRE && PRE.id===id){ cerrarPre(); }   // ya repinta todo
       else { listar(); }
@@ -11612,7 +11612,7 @@ return { montar:montar, calcular:calcular, recargar:function(){
     // escribe encima sin tener que borrar el cero primero.
     el.addEventListener('focusin', function(ev){
       var inp = ev.target.closest('.nom-in-num, .nom-in-txt');
-      if(inp && inp.select) setTimeout(function(){ try { inp.select(); } catch(e){} }, 0);
+      if(inp && inp.select) setTimeout(function(){ try { inp.select(); } catch(e){ if(typeof logError==='function') logError('metalek#51:conectar',e,{silencioso:true}); else console.error('metalek#51:conectar',e); } }, 0);
     });
 
     // Enter cierra la celda; Escape se arrepiente. En una hoja de captura uno
@@ -11785,7 +11785,7 @@ return { montar:montar, calcular:calcular, recargar:function(){
     var plantilla = [];
     if(ult){
       try { plantilla = await db('GET','nom_renglon?semana_id=eq.'+ult.id+'&order=equipo,orden,personal') || []; }
-      catch(e){}
+      catch(e){ if(typeof logError==='function') logError('metalek#52:NOM.nuevaSemana',e,{silencioso:true}); else console.error('metalek#52:NOM.nuevaSemana',e); }
     }
     var nuevos;
     if(plantilla.length){
@@ -11796,7 +11796,7 @@ return { montar:montar, calcular:calcular, recargar:function(){
       try {
         var inact = await db('GET','trabajadores?activo=is.false&select=id,nombre') || [];
         inact.forEach(function(t){ bajas[String(t.nombre).toUpperCase().trim()] = true; });
-      } catch(e){}
+      } catch(e){ if(typeof logError==='function') logError('metalek#53:NOM.nuevaSemana',e,{silencioso:true}); else console.error('metalek#53:NOM.nuevaSemana',e); }
       plantilla = plantilla.filter(function(p){
         return !bajas[String(p.personal).toUpperCase().trim()];
       });
@@ -11816,7 +11816,7 @@ return { montar:montar, calcular:calcular, recargar:function(){
       var trabs = [];
       try {
         trabs = await db('GET','trabajadores?activo=is.true&cuadrilla=not.is.null&order=cuadrilla,nombre') || [];
-      } catch(e){}
+      } catch(e){ if(typeof logError==='function') logError('metalek#54:NOM.nuevaSemana',e,{silencioso:true}); else console.error('metalek#54:NOM.nuevaSemana',e); }
       var saldos = {};
       NOM.prestamos.forEach(function(p){ saldos[String(p.personal).toUpperCase().trim()] = n(p.saldo); });
       nuevos = trabs.map(function(t, i){
@@ -11854,7 +11854,7 @@ return { montar:montar, calcular:calcular, recargar:function(){
           saldo:saldosP[k] || 0, abono:0, forzados:{}
         });
       });
-    } catch(e){}
+    } catch(e){ if(typeof logError==='function') logError('metalek#55:NOM.nuevaSemana',e,{silencioso:true}); else console.error('metalek#55:NOM.nuevaSemana',e); }
 
     nuevos.forEach(recalcular);
     // PostgREST rechaza un POST masivo si los objetos no traen las mismas
@@ -11889,7 +11889,7 @@ return { montar:montar, calcular:calcular, recargar:function(){
     if(!NOM.sem) return;
     var trabs = [];
     try { trabs = await db('GET','trabajadores?activo=is.true&order=nombre') || []; }
-    catch(e){}
+    catch(e){ if(typeof logError==='function') logError('metalek#56:NOM.agregarPersona',e,{silencioso:true}); else console.error('metalek#56:NOM.agregarPersona',e); }
     var ya = NOM.rows.map(function(r){ return String(r.personal).toUpperCase().trim(); });
     var libres = trabs.filter(function(t){ return ya.indexOf(String(t.nombre).toUpperCase().trim()) < 0; });
     NOM.abrirSelector(libres);
@@ -12452,15 +12452,15 @@ return { montar:montar, calcular:calcular, recargar:function(){
     el.innerHTML = '<div class="item-sub" style="padding:18px">Calculando…</div>';
 
     var sems = [], regs = [], prest = [];
-    try { sems  = await db('GET','nom_semana?order=anio,semana') || []; } catch(e){}
-    try { regs  = await db('GET','nom_renglon?select=*&limit=20000') || []; } catch(e){}
-    try { prest = await db('GET','nom_prestamo?order=personal') || []; } catch(e){}
+    try { sems  = await db('GET','nom_semana?order=anio,semana') || []; } catch(e){ if(typeof logError==='function') logError('metalek#57:NOM.resumen',e,{silencioso:true}); else console.error('metalek#57:NOM.resumen',e); }
+    try { regs  = await db('GET','nom_renglon?select=*&limit=20000') || []; } catch(e){ if(typeof logError==='function') logError('metalek#58:NOM.resumen',e,{silencioso:true}); else console.error('metalek#58:NOM.resumen',e); }
+    try { prest = await db('GET','nom_prestamo?order=personal') || []; } catch(e){ if(typeof logError==='function') logError('metalek#59:NOM.resumen',e,{silencioso:true}); else console.error('metalek#59:NOM.resumen',e); }
     try { NOM.prorrateo = await db('GET','v_obra_nomina_semana?order=semana') || []; }
     catch(e){ NOM.prorrateo = []; }
     if(!NOM.obras.length){
-      try { NOM.obras = (obrasData||[]).slice(); } catch(e){}
+      try { NOM.obras = (obrasData||[]).slice(); } catch(e){ if(typeof logError==='function') logError('metalek#60:NOM.resumen',e,{silencioso:true}); else console.error('metalek#60:NOM.resumen',e); }
       if(!NOM.obras.length){
-        try { NOM.obras = await db('GET','obras?select=id,nombre') || []; } catch(e){}
+        try { NOM.obras = await db('GET','obras?select=id,nombre') || []; } catch(e){ if(typeof logError==='function') logError('metalek#61:NOM.resumen',e,{silencioso:true}); else console.error('metalek#61:NOM.resumen',e); }
       }
     }
     var nombreObra = {};
