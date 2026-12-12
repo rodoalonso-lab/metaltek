@@ -429,3 +429,36 @@ function solicitudPagoHTML(r, obra, items, b, fp, folio){
 }
 
 console.log('[Procepal] procepal-lib.js cargado ✓');
+
+// ── MANEJO DE ERRORES ─────────────────────────────────────────────────
+// Reemplaza los catch vacios. Registra en consola, guarda un historial en
+// memoria y avisa al usuario con un toast (si la app tiene #toast).
+//
+//   catch(e){ logError('cargarObras', e) }
+//
+// Ver los ultimos errores desde la consola del navegador:  verErrores()
+const _errores = [];
+function logError(contexto, error, opciones) {
+  const silencioso = opciones && opciones.silencioso;
+  const msg = (error && (error.message || error.detail)) || String(error || 'error desconocido');
+  const reg = { hora: new Date().toISOString(), contexto: contexto, mensaje: msg, error: error };
+  _errores.push(reg);
+  if (_errores.length > 200) _errores.shift();
+  console.error('[Procepal]', contexto, '->', msg, error);
+  if (!silencioso && typeof showToast === 'function') {
+    showToast('Fallo: ' + contexto, true);
+  }
+  return reg;
+}
+
+// Errores recientes, para diagnosticar sin adivinar.
+function verErrores(n) {
+  const ult = _errores.slice(-(n || 20));
+  console.table(ult.map(e => ({ hora: e.hora.slice(11,19), contexto: e.contexto, mensaje: e.mensaje })));
+  return ult;
+}
+
+// Cualquier promesa rechazada que nadie atrapo.
+window.addEventListener('unhandledrejection', function (ev) {
+  logError('promesa sin catch', ev.reason, { silencioso: true });
+});
