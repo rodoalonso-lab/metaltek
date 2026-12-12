@@ -11405,8 +11405,13 @@ return { montar:montar, calcular:calcular, recargar:function(){
       if(equipos.indexOf(e) < 0) equipos.push(e);
     });
     if(!NOM.rows.length){
+      var _abierta = NOM.sem && String(NOM.sem.estado).toLowerCase()!=='cerrada';
       h += '<tr><td colspan="'+(COLS.length+1)+'" class="nom-vacio">'
-         + 'Esta semana no tiene personal. Toca “+ Persona”.</td></tr>';
+         + 'Esta semana no tiene personal. '
+         + (_abierta ? '<button class="nom-btn nom-btn-ok" data-nom="cargar-personal">👥 Cargar personal</button>'
+                       + ' <span class="item-sub">(copia la semana anterior y suma a los activos)</span> o toca “+ Persona”.'
+                     : 'Toca “+ Persona”.')
+         + '</td></tr>';
     }
     equipos.forEach(function(eq){
       var dentro = NOM.rows.filter(function(r){ return (r.equipo||'SIN EQUIPO')===eq; });
@@ -11586,6 +11591,7 @@ return { montar:montar, calcular:calcular, recargar:function(){
       else if(acc === 'seguro')   { NOM.editable = !NOM.editable; NOM.pintar(); }
       else if(acc === 'descartar') NOM.descartar();
       else if(acc === 'agregar')  NOM.agregarPersona();
+      else if(acc === 'cargar-personal') NOM.cargarPersonal();
       else if(acc === 'cerrar')   NOM.cambiarEstado('cerrada');
       else if(acc === 'abrir')    NOM.cambiarEstado('abierta');
       else if(acc === 'imprimir') NOM.imprimir();
@@ -11762,25 +11768,10 @@ return { montar:montar, calcular:calcular, recargar:function(){
   // Se precarga con la semana anterior: persona, equipo, obra, sueldo,
   // viaticos, tarjeta y tarifa. Lo variable (horas, descuentos,
   // reembolsos) arranca en cero. El saldo de prestamo se arrastra.
-  NOM.nuevaSemana = async function(){
-    var ult = NOM.semanas[0];
-    var anio = ult ? ult.anio : new Date().getFullYear();
-    var num  = ult ? ult.semana + 1 : semanaISOactual();
-    if(num > 53){ num = 1; anio++; }
-
-    var rango = rangoSemana(anio, num);
-    var semNueva;
-    try {
-      var creada = await db('POST','nom_semana', {
-        anio:anio, semana:num, fecha_inicio:rango.ini, fecha_fin:rango.fin,
-        estado:'abierta', created_by: currentUser ? currentUser.nombre : null
-      });
-      semNueva = creada && creada[0];
-    } catch(e){
-      showToast('No se pudo crear la semana: '+e.message, true); return;
-    }
-    if(!semNueva){ showToast('No se pudo crear la semana', true); return; }
-
+  // Arma los renglones de una semana: copia la anterior (sin bajas) y
+  // agrega al personal activo que falte. La usan 'Nueva semana' y
+  // 'Cargar personal' (semana que quedo vacia).
+  async function armarPersonal(semId, ult){
     // Plantilla: renglones de la semana anterior; si no hay, el personal activo.
     var plantilla = [];
     if(ult){
@@ -11804,7 +11795,7 @@ return { montar:montar, calcular:calcular, recargar:function(){
     if(plantilla.length){
       nuevos = plantilla.map(function(p, i){
         return {
-          semana_id:semNueva.id, trabajador_id:p.trabajador_id, personal:p.personal,
+          semana_id:semId, trabajador_id:p.trabajador_id, personal:p.personal,
           equipo:p.equipo, obra_id:p.obra_id, orden:i,
           sueldo:n(p.sueldo), pp:n(p.pp), tarifa_hora:n(p.tarifa_hora),
           viaticos:n(p.viaticos), tarjeta:n(p.tarjeta),
@@ -11821,7 +11812,7 @@ return { montar:montar, calcular:calcular, recargar:function(){
       NOM.prestamos.forEach(function(p){ saldos[String(p.personal).toUpperCase().trim()] = n(p.saldo); });
       nuevos = trabs.map(function(t, i){
         return {
-          semana_id:semNueva.id, trabajador_id:t.id, personal:t.nombre,
+          semana_id:semId, trabajador_id:t.id, personal:t.nombre,
           equipo:String(t.cuadrilla || t.area || 'SIN EQUIPO').trim().toUpperCase(), obra_id:null, orden:i,
           sueldo:n(t.sueldo_semanal), pp:n(t.pp_default), tarifa_hora:n(t.tarifa_hora),
           viaticos:n(t.viaticos_default), tarjeta:0,
@@ -11846,7 +11837,7 @@ return { montar:montar, calcular:calcular, recargar:function(){
         var k = String(t.nombre).toUpperCase().trim();
         if(yaEstan[k]) return;
         nuevos.push({
-          semana_id:semNueva.id, trabajador_id:t.id, personal:t.nombre,
+          semana_id:semId, trabajador_id:t.id, personal:t.nombre,
           equipo:String(t.cuadrilla || t.area || 'SIN EQUIPO').trim().toUpperCase(), obra_id:null,
           orden:nuevos.length, sueldo:n(t.sueldo_semanal), pp:n(t.pp_default),
           tarifa_hora:n(t.tarifa_hora), viaticos:n(t.viaticos_default), tarjeta:0,
@@ -11868,9 +11859,52 @@ return { montar:montar, calcular:calcular, recargar:function(){
         if(x[k] === undefined) x[k] = (k === 'forzados') ? {} : (k === 'trabajador_id' || k === 'obra_id' || k === 'equipo') ? null : 0;
       });
     });
+    return nuevos;
+  }
+
+  // Semana abierta que quedo sin personal (p. ej. fallo el guardado al
+  // crearla): la llena con la misma logica que 'Nueva semana'.
+  NOM.cargarPersonal = async function(){
+    var sem = NOM.sem;
+    if(!sem || NOM.rows.length) return;
+    if(String(sem.estado).toLowerCase()==='cerrada'){ showToast('La semana está cerrada', true); return; }
+    var i = NOM.semanas.findIndex(function(x){ return x.id === sem.id; });
+    var ant = (i >= 0) ? NOM.semanas[i+1] : null;
+    var nuevos;
+    try { nuevos = await armarPersonal(sem.id, ant); }
+    catch(e){ showToast('No se pudo armar el personal: '+e.message, true); return; }
+    if(!nuevos.length){ showToast('No hay personal activo para cargar', true); return; }
+    try { await db('POST','nom_renglon', nuevos); }
+    catch(e){ showToast('No se pudo cargar el personal: '+e.message, true); return; }
+    await NOM.cargar(sem.id);
+    NOM.editable = true;
+    NOM.pintar();
+    showToast('✅ '+nuevos.length+' personas cargadas · ya puedes capturar');
+  };
+
+  NOM.nuevaSemana = async function(){
+    var ult = NOM.semanas[0];
+    var anio = ult ? ult.anio : new Date().getFullYear();
+    var num  = ult ? ult.semana + 1 : semanaISOactual();
+    if(num > 53){ num = 1; anio++; }
+
+    var rango = rangoSemana(anio, num);
+    var semNueva;
+    try {
+      var creada = await db('POST','nom_semana', {
+        anio:anio, semana:num, fecha_inicio:rango.ini, fecha_fin:rango.fin,
+        estado:'abierta', created_by: currentUser ? currentUser.nombre : null
+      });
+      semNueva = creada && creada[0];
+    } catch(e){
+      showToast('No se pudo crear la semana: '+e.message, true); return;
+    }
+    if(!semNueva){ showToast('No se pudo crear la semana', true); return; }
+
+    var nuevos = await armarPersonal(semNueva.id, ult);
     if(nuevos.length){
       try { await db('POST','nom_renglon', nuevos); }
-      catch(e){ showToast('Semana creada, pero el personal no: '+e.message, true); }
+      catch(e){ showToast('Semana creada, pero el personal no se guardó. Usa «Cargar personal». ('+e.message+')', true); }
     }
     await NOM.cargar(semNueva.id);
     NOM.editable = true;
