@@ -11857,6 +11857,17 @@ return { montar:montar, calcular:calcular, recargar:function(){
     } catch(e){}
 
     nuevos.forEach(recalcular);
+    // PostgREST rechaza un POST masivo si los objetos no traen las mismas
+    // llaves (PGRST102). Los renglones copiados de la semana anterior no
+    // traian 'abono' y los agregados por la union si: la semana 50 se creo
+    // vacia por eso. Se igualan las llaves de todos antes de insertar.
+    var llaves = {};
+    nuevos.forEach(function(x){ Object.keys(x).forEach(function(k){ llaves[k] = true; }); });
+    nuevos.forEach(function(x){
+      Object.keys(llaves).forEach(function(k){
+        if(x[k] === undefined) x[k] = (k === 'forzados') ? {} : (k === 'trabajador_id' || k === 'obra_id' || k === 'equipo') ? null : 0;
+      });
+    });
     if(nuevos.length){
       try { await db('POST','nom_renglon', nuevos); }
       catch(e){ showToast('Semana creada, pero el personal no: '+e.message, true); }
