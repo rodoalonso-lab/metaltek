@@ -5935,17 +5935,27 @@ function asisImprimir(){
       `<td><b>${hm(f.total)}</b></td><td>${f.extra>0?hm(f.extra):'—'}</td><td style="width:90px"></td></tr>`;
   });
   t += '</tbody></table>';
-  const w = window.open('', '_blank');
-  w.document.write(`<html><head><title>Registro de jornada ${s.dias[0]}</title><style>
-    body{font-family:Arial,sans-serif;font-size:11px;margin:18px} table{border-collapse:collapse;width:100%}
-    th,td{border:1px solid #999;padding:4px;text-align:center;vertical-align:middle} th{background:#0A1628;color:#fff}
-    .hd{display:flex;justify-content:space-between;align-items:center;border-bottom:3px solid #0A1628;padding-bottom:6px;margin-bottom:10px}
-    @page{size:letter landscape;margin:12mm}</style></head><body>
-    <div class="hd">${logo}<div style="text-align:right"><div style="font-size:16px;font-weight:bold">REGISTRO ELECTRÓNICO DE JORNADA</div>
-    <div>Semana del ${s.dias[0]} al ${s.dias[6]} · Jornada máxima ${s.max} h/semana</div></div></div>${t}
-    <p style="margin-top:10px;font-size:10px">Horas por pares entrada–salida registrados en el checador electrónico (hora del servidor). Las correcciones constan en el sistema con motivo y responsable.</p>
-    <script>window.onload=function(){window.print()}<\/script></body></html>`);
-  w.document.close();
+  // Se imprime dentro de la app (misma vista previa que requisiciones):
+  // abrir otra ventana sacaba al usuario de la app en el celular.
+  const doc = document.getElementById('pdf-doc');
+  doc.innerHTML = `<style>
+      @page{size:letter landscape;margin:10mm}
+      .rj{font-family:Arial,sans-serif;font-size:10px;color:#111}
+      .rj table{border-collapse:collapse;width:100%}
+      .rj th,.rj td{border:1px solid #999;padding:3px;text-align:center;vertical-align:middle}
+      .rj th{background:#0A1628;color:#fff;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+      .rj .hd{display:flex;justify-content:space-between;align-items:center;border-bottom:3px solid #0A1628;padding-bottom:6px;margin-bottom:10px}
+      .rj .scroll{overflow-x:auto}
+      @media print{.rj .scroll{overflow:visible}}
+    </style>
+    <div class="rj">
+      <div class="hd">${logo}<div style="text-align:right"><div style="font-size:15px;font-weight:bold">REGISTRO ELECTRÓNICO DE JORNADA</div>
+      <div>Semana del ${s.dias[0]} al ${s.dias[6]} · Jornada máxima ${s.max} h/semana</div></div></div>
+      <div class="scroll">${t}</div>
+      <p style="margin-top:10px;font-size:9px">Horas por pares entrada–salida registrados en el checador electrónico (hora del servidor). Las correcciones constan en el sistema con motivo y responsable.</p>
+    </div>`;
+  const ov = document.getElementById('pdf-preview-overlay');
+  ov.classList.add('open'); ov.scrollTop = 0;
 }
 
 // ── Correcciones (con motivo, sin borrar) ─────────────
