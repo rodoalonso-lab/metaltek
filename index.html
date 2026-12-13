@@ -5953,7 +5953,7 @@ function asisPdfBlob(){
   const body = s.filas.map(f=>[f.nombre+'\n'+f.cuadrilla].concat(f.dias.map(d=> d.n
       ? (d.entrada||'—')+'–'+(d.salida?d.salida.slice(0,5):'—')+'\n'+(d.mins?hm(d.mins)+' h':'')+'\n'+d.obra+(d.sinSalida?'\nsin salida':'')
       : '')).concat([hm(f.total), f.extra>0?hm(f.extra):'—', '']));
-  doc.autoTable({ head, body, startY: 27, theme:'grid',
+  doc.autoTable({ head, body, startY: 27, theme:'grid', rowPageBreak:'avoid', showHead:'everyPage',
     styles:{ fontSize:7, cellPadding:1.5, halign:'center', valign:'middle', lineColor:[150,150,150], lineWidth:0.2 },
     headStyles:{ fillColor:[10,22,40], textColor:255, fontStyle:'bold' },
     columnStyles:(function(){ const c = { 0:{ halign:'left', cellWidth:36 }, 8:{ cellWidth:13 }, 9:{ cellWidth:12 }, 10:{ cellWidth:24, minCellHeight:11 } };
