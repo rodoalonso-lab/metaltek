@@ -546,6 +546,7 @@ body.tema-claro .theme-icon-sol{color:var(--accent)}
         <button class="chip active" id="ntab-trab" onclick="setNTab(0)">👷 Trabajadores</button>
         <button class="chip" id="ntab-nom"  onclick="setNTab(1)">💰 Nómina</button>
         <button class="chip" id="ntab-res"  onclick="setNTab(2)">📊 Resumen</button>
+        <button class="chip" id="ntab-asis" onclick="setNTab(3)">🕘 Asistencias</button>
       </div>
       <div id="nom-trab-v"></div>
       <div id="nom-nom-v"  style="display:none"></div>
@@ -4987,13 +4988,13 @@ function setNTab(n){
   curNTab=n;
   // Asistencias y descansos salieron del menu; sus contenedores siguen ahi
   // pero ocultos, para no romper el codigo viejo que los referencia.
-  ['trab','nom','res'].forEach((t,i)=>{
+  ['trab','nom','res','asis'].forEach((t,i)=>{
     const chip=document.getElementById('ntab-'+t);
     if(chip) chip.className='chip'+(n===i?' active':'');
     const v=document.getElementById('nom-'+t+'-v');
     if(v) v.style.display=n===i?'block':'none';
   });
-  ['asis','desc'].forEach(t=>{
+  ['desc'].forEach(t=>{
     const v=document.getElementById('nom-'+t+'-v');
     if(v) v.style.display='none';
   });
@@ -5005,6 +5006,7 @@ function renderNTab(){
   // La nomina vieja (renderNomina) queda dormida: el modulo NOM la sustituye.
   else if(curNTab===1) { if(window.NOM) NOM.cargar(); else renderNomina(); }
   else if(curNTab===2) { if(window.NOM) NOM.resumen(); }
+  else if(curNTab===3) renderAsistencias();
 }
 
 // ─ TRABAJADORES ─
