@@ -5798,7 +5798,8 @@ async function renderAsistencias(){
   const tab = (k,t)=>`<button class="nom-btn ${ASIS.vista===k?'nom-btn-ok':''}" onclick="ASIS.vista='${k}';renderAsistencias()">${t}</button>`;
   let h = `<div style="display:flex;gap:8px;margin-bottom:10px;flex-wrap:wrap">
       ${tab('dia','📅 Por día')}${tab('semana','📊 Reporte semanal')}
-      <button class="nom-btn" style="margin-left:auto" onclick="asisManual()">➕ Registro manual</button>
+      <button class="nom-btn" style="margin-left:auto" onclick="asisVerificar()">🔎 Verificar folio</button>
+      <button class="nom-btn" onclick="asisManual()">➕ Registro manual</button>
     </div>
     <div class="card" style="margin-bottom:12px"><div class="form-row" style="margin-bottom:0">
       <div class="form-group" style="margin-bottom:0">
@@ -5812,7 +5813,9 @@ async function renderAsistencias(){
           ${obrasData.map(o=>`<option value="${o.id}" ${o.id===ASIS.obra?'selected':''}>${escA(o.nombre)}</option>`).join('')}</select>
       </div></div></div>`;
 
-  if(ASIS.vista==='semana'){ el.innerHTML = h + asisSemanaHTML(regs); return; }
+  if(ASIS.vista==='semana'){
+    try { window._asisConf = await db('GET','asistencias_conformidad?semana_inicio=eq.'+ASIS.semana) || []; } catch(e){ window._asisConf = []; }
+    el.innerHTML = h + asisSemanaHTML(regs); return; }
 
   h += `<div style="display:flex;gap:8px;margin-bottom:16px;flex-wrap:wrap">
       <button class="btn-secondary" style="flex:1;min-width:100px" onclick="abrirHorario(null,'taller')">🔧 Horario Taller</button>
@@ -5887,13 +5890,13 @@ function asisSemanaHTML(regs){
       <button class="nom-btn" onclick="asisExportarCSV()">⬇ Excel (CSV)</button>
       <button class="nom-btn" onclick="asisImprimir()">📄 PDF (imprimir / compartir)</button></div>
     <div style="overflow-x:auto"><table class="nom-grid" style="font-size:11px"><thead><tr><th style="text-align:left">Trabajador</th>
-    ${dias.map((d,i)=>`<th>${nomD[i]}<br>${d.slice(8)}</th>`).join('')}<th>Total</th><th>Extra</th><th>Retardos</th></tr></thead><tbody>`;
+    ${dias.map((d,i)=>`<th>${nomD[i]}<br>${d.slice(8)}</th>`).join('')}<th>Total</th><th>Extra</th><th>Retardos</th><th>Trabajador confirma</th></tr></thead><tbody>`;
   filas.forEach(f=>{
     h += `<tr><td style="text-align:left;white-space:nowrap"><b>${escA(f.nombre)}</b><br><span style="color:var(--dim)">${escA(f.cuadrilla)}</span></td>`;
     f.dias.forEach(d=>{
       h += `<td style="text-align:center;${d.sinSalida?'background:rgba(239,68,68,.10)':''}">${d.n? `${d.entrada||'—'}–${d.salida?d.salida.slice(0,5):'—'}<br><b>${d.mins?hm(d.mins):''}</b><br><span style="color:var(--accent);font-size:10px">🏗 ${escA(d.obra)}</span>${d.sinSalida?'<br><span style="color:#EF4444">sin salida</span>':''}${d.retardo?`<br><span style="color:#F0A500">+${d.retardo}′</span>`:''}` : ''}</td>`;
     });
-    h += `<td style="text-align:center"><b>${hm(f.total)}</b></td><td style="text-align:center;${f.extra>0?'color:#F0A500;font-weight:800':''}">${f.extra>0?hm(f.extra):'—'}</td><td style="text-align:center">${f.retardos||'—'}</td></tr>`;
+    h += `<td style="text-align:center"><b>${hm(f.total)}</b></td><td style="text-align:center;${f.extra>0?'color:#F0A500;font-weight:800':''}">${f.extra>0?hm(f.extra):'—'}</td><td style="text-align:center">${f.retardos||'—'}</td><td style="text-align:center;font-size:10px">${asisConfTxt(f.conf, true)}</td></tr>`;
   });
   h += `</tbody></table></div>
     <div class="item-sub" style="margin-top:8px">Las horas se cuentan por pares entrada→salida. "Sin salida" no suma horas hasta que se corrija. Extra = horas arriba de la jornada máxima de la semana.</div>`;
@@ -5906,19 +5909,42 @@ function asisFilasSemana(regs, dias, max){
     const t = trabajadoresData.find(x=>x.id===id) || {};
     const ds = dias.map(d=>analizarDia(by[id].filter(r=>r.fecha===d), t, d));
     const total = ds.reduce((s,d)=>s+d.mins,0);
-    return { nombre: t.nombre||'Desconocido', cuadrilla: t.cuadrilla||t.area||'', dias: ds, total,
+    const cf = (window._asisConf||[]).find(c=>c.trabajador_id===id) || null;
+    return { nombre: t.nombre||'Desconocido', cuadrilla: t.cuadrilla||t.area||'', dias: ds, total, conf: cf,
              extra: Math.max(0, total - max*60), retardos: ds.filter(d=>d.retardo>0).length,
              sinSalida: ds.filter(d=>d.sinSalida).length };
   }).sort((a,b)=> (a.cuadrilla+a.nombre).localeCompare(b.cuadrilla+b.nombre));
 }
+function asisConfTxt(c, html){
+  if(!c) return html ? '<span style="color:var(--dim)">Pendiente</span>' : 'Pendiente';
+  const f = new Date(c.created_at).toLocaleString('es-MX',{timeZone:'America/Mexico_City',day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'});
+  if(c.estado==='acuerdo') return html ? `<span style="color:#10B981;font-weight:700">✓ Conforme</span><br>${f}` : 'CONFORME\n'+f;
+  return html ? `<span style="color:#EF4444;font-weight:700">✗ Desacuerdo</span><br>${f}<br>${escA(c.comentario||'')}` : 'DESACUERDO\n'+f+'\n'+(c.comentario||'');
+}
+function asisVerificar(){
+  asisModal('🔎 Verificar un reporte', `<div class="item-sub" style="margin-bottom:8px">Escribe el folio que viene en el PDF (ej. RJ-2027-0001). Se recalcula la huella con los registros de la base y se compara con la del día en que se emitió.</div>
+    <input class="form-input" id="vf-folio" placeholder="RJ-2027-0001" style="text-transform:uppercase"><div id="vf-res" style="margin-top:10px;font-size:12px"></div>`, async ()=>{
+    const f = document.getElementById('vf-folio').value.trim(); if(!f) return false;
+    const out = document.getElementById('vf-res');
+    try {
+      const r = await db('POST','rpc/asistencias_verificar', { p_folio: f });
+      if(!r || !r.existe){ out.innerHTML = '<span style="color:#EF4444">No existe ese folio.</span>'; return false; }
+      out.innerHTML = (r.coincide
+          ? '<div style="color:#10B981;font-weight:800">✓ El reporte coincide con los registros del sistema.</div>'
+          : '<div style="color:#EF4444;font-weight:800">✗ Los registros cambiaron después de emitir este reporte (anulaciones o registros manuales). Revisa la vista por día.</div>')
+        + `<div style="margin-top:6px">Semana ${r.semana_inicio} al ${r.semana_fin} · emitido ${r.generado} por ${escA(r.generado_por||'')}<br>Registros: ${r.n} al emitir, ${r.n_actual} hoy<br><span style="font-family:monospace;font-size:10px;word-break:break-all">Huella: ${r.huella}</span></div>`;
+    } catch(e){ out.innerHTML = '<span style="color:#EF4444">Error: '+escA(e.message)+'</span>'; }
+    return false;   // la ventana se queda abierta para leer el resultado
+  });
+}
 function asisExportarCSV(){
   const s = window._asisSemana; if(!s) return;
   const nomD = ['Lun','Mar','Mié','Jue','Vie','Sáb','Dom'];
-  const rows = [['Trabajador','Cuadrilla'].concat(s.dias.map((d,i)=>nomD[i]+' '+d+' entrada', ).flatMap((x,i)=>[x, nomD[i]+' '+s.dias[i]+' salida', nomD[i]+' '+s.dias[i]+' horas', nomD[i]+' '+s.dias[i]+' obra'])).concat(['Total horas','Horas extra (>'+s.max+' h)','Días con retardo','Días sin salida'])];
+  const rows = [['Trabajador','Cuadrilla'].concat(s.dias.map((d,i)=>nomD[i]+' '+d+' entrada', ).flatMap((x,i)=>[x, nomD[i]+' '+s.dias[i]+' salida', nomD[i]+' '+s.dias[i]+' horas', nomD[i]+' '+s.dias[i]+' obra'])).concat(['Total horas','Horas extra (>'+s.max+' h)','Días con retardo','Días sin salida','Confirmación del trabajador'])];
   s.filas.forEach(f=>{
     const r = [f.nombre, f.cuadrilla];
     f.dias.forEach(d=>{ r.push(d.entrada||'', d.salida?d.salida.slice(0,5):'', d.mins?(d.mins/60).toFixed(2):'', d.n?d.obra:''); });
-    r.push((f.total/60).toFixed(2), (f.extra/60).toFixed(2), f.retardos, f.sinSalida);
+    r.push((f.total/60).toFixed(2), (f.extra/60).toFixed(2), f.retardos, f.sinSalida, asisConfTxt(f.conf,false).replace(/\n/g,' '));
     rows.push(r);
   });
   const csv = '﻿' + rows.map(r=>r.map(c=>'"'+String(c).replace(/"/g,'""')+'"').join(',')).join('\r\n');
@@ -5939,7 +5965,7 @@ function asisCargarLibsPDF(){
     .catch(e=>{ _asisPdfLibs = null; throw e; });
   return _asisPdfLibs;
 }
-function asisPdfBlob(){
+function asisPdfBlob(emision){
   const s = window._asisSemana;
   const nomD = ['Lun','Mar','Mié','Jue','Vie','Sáb','Dom'];
   const doc = new window.jspdf.jsPDF({ orientation:'landscape', unit:'mm', format:'letter' });
@@ -5949,28 +5975,44 @@ function asisPdfBlob(){
   doc.setFont('helvetica','normal'); doc.setFontSize(9);
   doc.text('Semana del '+s.dias[0]+' al '+s.dias[6]+'  |  Jornada máxima '+s.max+' h/semana', W-10, 18, {align:'right'});
   doc.setDrawColor(10,22,40); doc.setLineWidth(0.8); doc.line(10, 23, W-10, 23);
-  const head = [['Trabajador'].concat(s.dias.map((d,i)=>nomD[i]+' '+d.slice(8)+'/'+d.slice(5,7))).concat(['Total','Extra','Firma'])];
+  const head = [['Trabajador'].concat(s.dias.map((d,i)=>nomD[i]+' '+d.slice(8)+'/'+d.slice(5,7))).concat(['Total','Extra','Confirmación / firma'])];
   const body = s.filas.map(f=>[f.nombre+'\n'+f.cuadrilla].concat(f.dias.map(d=> d.n
       ? (d.entrada||'—')+'–'+(d.salida?d.salida.slice(0,5):'—')+'\n'+(d.mins?hm(d.mins)+' h':'')+'\n'+d.obra+(d.sinSalida?'\nsin salida':'')
-      : '')).concat([hm(f.total), f.extra>0?hm(f.extra):'—', '']));
+      : '')).concat([hm(f.total), f.extra>0?hm(f.extra):'—', asisConfTxt(f.conf,false)]));
   doc.autoTable({ head, body, startY: 27, theme:'grid', rowPageBreak:'avoid', showHead:'everyPage',
     styles:{ fontSize:7, cellPadding:1.5, halign:'center', valign:'middle', lineColor:[150,150,150], lineWidth:0.2 },
     headStyles:{ fillColor:[10,22,40], textColor:255, fontStyle:'bold' },
-    columnStyles:(function(){ const c = { 0:{ halign:'left', cellWidth:36 }, 8:{ cellWidth:13 }, 9:{ cellWidth:12 }, 10:{ cellWidth:24, minCellHeight:11 } };
-      const dia = (W - 20 - 36 - 13 - 12 - 24) / 7; for(let i=1;i<=7;i++) c[i] = { cellWidth: dia }; return c; })(),
-    didParseCell: d=>{ if(d.section==='body' && String(d.cell.raw).indexOf('sin salida')>=0) d.cell.styles.textColor=[200,30,30]; }
+    columnStyles:(function(){ const c = { 0:{ halign:'left', cellWidth:36 }, 8:{ cellWidth:13 }, 9:{ cellWidth:12 }, 10:{ cellWidth:30, minCellHeight:11, fontSize:6.5 } };
+      const dia = (W - 20 - 36 - 13 - 12 - 30) / 7; for(let i=1;i<=7;i++) c[i] = { cellWidth: dia }; return c; })(),
+    didParseCell: d=>{ if(d.section!=='body') return; const t = String(d.cell.raw);
+      if(t.indexOf('sin salida')>=0 || t.indexOf('DESACUERDO')===0) d.cell.styles.textColor=[200,30,30];
+      else if(t.indexOf('CONFORME')===0) d.cell.styles.textColor=[16,140,90]; }
   });
   const y = (doc.lastAutoTable ? doc.lastAutoTable.finalY : 40) + 6;
   doc.setFontSize(7.5); doc.setTextColor(90);
   doc.text('Horas por pares entrada–salida registrados en el checador electrónico (hora del servidor). Las correcciones constan en el sistema con motivo y responsable.', 10, y);
   doc.text('Generado '+new Date().toLocaleString('es-MX',{timeZone:'America/Mexico_City'}), 10, y+4);
+  if(emision){
+    doc.setTextColor(20); doc.setFont('helvetica','bold'); doc.setFontSize(9);
+    doc.text('Folio: '+emision.folio, W-10, y, {align:'right'});
+    doc.setFont('courier','normal'); doc.setFontSize(6.5); doc.setTextColor(90);
+    doc.text('Huella SHA-256 ('+emision.n+' registros): '+emision.huella, W-10, y+4, {align:'right'});
+    doc.setFont('helvetica','normal'); doc.setFontSize(7);
+    doc.text('Para comprobar que este reporte no fue alterado: Metaltek > Nóminas > Asistencias > Verificar folio.', W-10, y+8, {align:'right'});
+    const pags = doc.getNumberOfPages();
+    for(let i=1;i<=pags;i++){ doc.setPage(i); doc.setFontSize(7); doc.setTextColor(120); doc.text(emision.folio+'  ·  Hoja '+i+' de '+pags, W-10, doc.internal.pageSize.getHeight()-6, {align:'right'}); }
+  }
   return doc.output('blob');
 }
 async function asisImprimir(){
   const s = window._asisSemana; if(!s) return;
   try { await asisCargarLibsPDF(); } catch(e){ showToast('No se pudo preparar el PDF: revisa tu conexión', true); return; }
-  const nombre = 'Registro de jornada '+s.dias[0]+' al '+s.dias[6]+'.pdf';
-  const blob = asisPdfBlob();
+  let nombre = 'Registro de jornada '+s.dias[0]+' al '+s.dias[6]+'.pdf';
+  let emision = null;
+  try { emision = await db('POST','rpc/asistencias_emitir_reporte', { p_inicio: s.dias[0], p_fin: s.dias[6], p_obra: ASIS.obra || null, p_generado_por: (currentUser&&currentUser.nombre)||'Metaltek' }); }
+  catch(e){ showToast('No se pudo asignar folio al reporte: '+e.message, true); return; }
+  const blob = asisPdfBlob(emision);
+  nombre = emision.folio+' Registro de jornada '+s.dias[0]+' al '+s.dias[6]+'.pdf';
   const file = new File([blob], nombre, { type:'application/pdf' });
   // En el celular: menú de compartir (guardar, WhatsApp, Drive, imprimir).
   if(navigator.canShare && navigator.canShare({ files:[file] })){
