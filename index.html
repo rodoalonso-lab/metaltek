@@ -4975,7 +4975,7 @@ async function loadNominas(){
   try{ descansosData=await db('GET','descansos?order=fecha_inicio.desc')||[]; }catch(e){ descansosData=[]; }
   try{ 
     const hoyStr = new Date().toISOString().slice(0,10);
-    asistenciasData=await db('GET','asistencias?select=id,trabajador_id,obra_id,tipo,fecha,hora,lat,lng,foto_base64,created_at&order=created_at.desc&limit=200')||[]; 
+    asistenciasData=await db('GET','asistencias?select=id,trabajador_id,obra_id,tipo,fecha,hora,lat,lng,foto_url,anulado,origen,created_at&order=created_at.desc&limit=200')||[]; 
   }catch(e){ asistenciasData=[]; }
   try{ horariosData=await db('GET','horarios_proyecto?order=created_at')||[]; }catch(e){ horariosData=[]; }
   try{ personasData=await db('GET','personas?order=nombre')||[]; }catch(e){ personasData=[]; }
@@ -5732,151 +5732,269 @@ async function eliminarDescanso(id){
 }
 
 
-// ── ASISTENCIAS ───────────────────────────────────────
+// ── ASISTENCIAS (registro electrónico de jornada) ─────
+// Los registros no se borran ni se editan: se anulan con motivo y, si hace
+// falta, se captura uno manual con motivo. Todo queda en la base.
+var ASIS = { vista: 'dia', fecha: null, semana: null, obra: '' };
+var JORNADA_MAX = { 2026:48, 2027:46, 2028:44, 2029:42 };            // horas/semana (reforma LFT)
+function jornadaMaxima(anio){ return JORNADA_MAX[anio] || (anio < 2026 ? 48 : 40); }
+function hoyMX(){ return new Date().toLocaleDateString('en-CA', { timeZone:'America/Mexico_City' }); }
+function lunesDe(f){ const d = new Date(f+'T12:00:00'); const w = (d.getDay()+6)%7; d.setDate(d.getDate()-w); return d.toISOString().slice(0,10); }
+function sumaDias(f, n){ const d = new Date(f+'T12:00:00'); d.setDate(d.getDate()+n); return d.toISOString().slice(0,10); }
+function minDe(h){ const p = String(h||'0:0').split(':').map(Number); return p[0]*60 + (p[1]||0); }
+function hm(m){ m = Math.round(m); return Math.floor(m/60) + ':' + String(m%60).padStart(2,'0'); }
+function escA(s){ return String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
+
+function horarioDe(t, obraId){
+  const area = String(t && t.area || '').toLowerCase();
+  if(area.indexOf('oficina') >= 0) return horariosData.find(h=>h.tipo==='oficina' && !h.obra_id);
+  if(obraId){ const ho = horariosData.find(h=>h.obra_id===obraId); if(ho) return ho; }
+  return horariosData.find(h=>h.tipo==='taller' && !h.obra_id);
+}
+// Pares entrada→salida de un día (solo registros vigentes)
+function analizarDia(regs, t, fecha){
+  const v = regs.filter(r=>!r.anulado).sort((a,b)=>minDe(a.hora)-minDe(b.hora));
+  let mins = 0, abierta = null, sinSalida = false;
+  v.forEach(r=>{
+    if(r.tipo==='entrada'){ if(abierta) sinSalida = true; abierta = r; }
+    else if(r.tipo==='salida' && abierta){ mins += Math.max(0, minDe(r.hora)-minDe(abierta.hora)); abierta = null; }
+  });
+  if(abierta) sinSalida = true;
+  const entrada = v.find(r=>r.tipo==='entrada');
+  let retardo = 0;
+  const h = horarioDe(t, entrada && entrada.obra_id);
+  if(entrada && h){
+    const dow = new Date(fecha+'T12:00:00').getDay();
+    const ent = (dow===6 && h.sabado_especial && h.sabado_entrada) ? h.sabado_entrada : h.hora_entrada;
+    const lab = (h.dias_laborales||[1,2,3,4,5]).indexOf(dow) >= 0 || (dow===6 && h.sabado_especial);
+    if(lab && ent){ const tarde = minDe(entrada.hora) - minDe(ent) - (h.tolerancia_minutos||0); if(tarde > 0) retardo = tarde + (h.tolerancia_minutos||0); }
+  }
+  return { mins, sinSalida, entrada: entrada ? entrada.hora.slice(0,5) : '', salida: (v.filter(r=>r.tipo==='salida').pop()||{}).hora, retardo, n: v.length };
+}
+
 async function renderAsistencias(){
   const el = document.getElementById('nom-asis-v');
-  const hoy = new Date().toISOString().slice(0,10);
-  let filtroFecha = document.getElementById('asis-filtro-fecha')?.value || hoy;
-  let filtroObra  = document.getElementById('asis-filtro-obra')?.value  || '';
-
-  // Show loading
+  if(!ASIS.fecha) ASIS.fecha = hoyMX();
+  if(!ASIS.semana) ASIS.semana = lunesDe(hoyMX());
+  const fDia = document.getElementById('asis-filtro-fecha'); if(fDia && fDia.value) ASIS.fecha = fDia.value;
+  const fSem = document.getElementById('asis-filtro-semana'); if(fSem && fSem.value) ASIS.semana = lunesDe(fSem.value);
+  const fObr = document.getElementById('asis-filtro-obra'); if(fObr) ASIS.obra = fObr.value;
   el.innerHTML = '<div style="text-align:center;padding:30px;color:var(--dim)"><div class="spinner" style="margin:0 auto 10px"></div>Cargando...</div>';
 
-  // Fetch fresh data for this date WITH fotos
-  let registrosHoy = [];
+  const desde = ASIS.vista==='dia' ? ASIS.fecha : ASIS.semana;
+  const hasta = ASIS.vista==='dia' ? ASIS.fecha : sumaDias(ASIS.semana, 6);
+  let regs = [];
   try {
-    let q = 'asistencias?select=id,trabajador_id,obra_id,tipo,fecha,hora,lat,lng,foto_base64,created_at&fecha=eq.'+filtroFecha+'&order=created_at.asc';
-    if(filtroObra) q += '&obra_id=eq.'+filtroObra;
-    registrosHoy = await db('GET', q) || [];
-  } catch(e) { registrosHoy = []; }
+    let q = 'asistencias?select=*&fecha=gte.'+desde+'&fecha=lte.'+hasta+'&order=fecha.asc,hora.asc';
+    if(ASIS.obra) q += '&obra_id=eq.'+ASIS.obra;
+    regs = await db('GET', q) || [];
+  } catch(e){ if(typeof logError==='function') logError('asistencias:cargar', e); regs = []; }
+  window._asisRegs = regs;
 
-  const tipoIcon  = {entrada:'🟢',salida:'🔴',descanso:'☕',extra:'⏱'};
-  const tipoColor = {entrada:'#5BC4C0',salida:'#EF4444',descanso:'#F0A500',extra:'#3B9EBF'};
-
-  // Build header with filters
-  let h = `
-    <div class="card" style="margin-bottom:12px">
-      <div class="card-label">FILTROS</div>
-      <div class="form-row" style="margin-bottom:0">
-        <div class="form-group" style="margin-bottom:0">
-          <label class="form-label" for="asis-filtro-fecha">Fecha</label>
-      <input class="form-input" id="asis-filtro-fecha" type="date" value="${filtroFecha}" onchange="renderAsistencias()">
-        </div>
-        <div class="form-group" style="margin-bottom:0">
-          <label class="form-label" for="asis-filtro-obra">Obra</label>
-      <select class="form-input" id="asis-filtro-obra" onchange="renderAsistencias()">
-            <option value="">Todas</option>
-            ${obrasData.map(o=>`<option value="${o.id}" ${o.id===filtroObra?'selected':''}>${o.nombre}</option>`).join('')}
-          </select>
-        </div>
-      </div>
+  const tab = (k,t)=>`<button class="nom-btn ${ASIS.vista===k?'nom-btn-ok':''}" onclick="ASIS.vista='${k}';renderAsistencias()">${t}</button>`;
+  let h = `<div style="display:flex;gap:8px;margin-bottom:10px;flex-wrap:wrap">
+      ${tab('dia','📅 Por día')}${tab('semana','📊 Reporte semanal')}
+      <button class="nom-btn" style="margin-left:auto" onclick="asisManual()">➕ Registro manual</button>
     </div>
-    <div style="display:flex;gap:8px;margin-bottom:16px;flex-wrap:wrap">
+    <div class="card" style="margin-bottom:12px"><div class="form-row" style="margin-bottom:0">
+      <div class="form-group" style="margin-bottom:0">
+        ${ASIS.vista==='dia'
+          ? `<label class="form-label" for="asis-filtro-fecha">Fecha</label><input class="form-input" id="asis-filtro-fecha" type="date" value="${ASIS.fecha}" onchange="renderAsistencias()">`
+          : `<label class="form-label" for="asis-filtro-semana">Semana (cualquier día)</label><input class="form-input" id="asis-filtro-semana" type="date" value="${ASIS.semana}" onchange="renderAsistencias()">`}
+      </div>
+      <div class="form-group" style="margin-bottom:0">
+        <label class="form-label" for="asis-filtro-obra">Obra</label>
+        <select class="form-input" id="asis-filtro-obra" onchange="renderAsistencias()"><option value="">Todas</option>
+          ${obrasData.map(o=>`<option value="${o.id}" ${o.id===ASIS.obra?'selected':''}>${escA(o.nombre)}</option>`).join('')}</select>
+      </div></div></div>`;
+
+  if(ASIS.vista==='semana'){ el.innerHTML = h + asisSemanaHTML(regs); return; }
+
+  h += `<div style="display:flex;gap:8px;margin-bottom:16px;flex-wrap:wrap">
       <button class="btn-secondary" style="flex:1;min-width:100px" onclick="abrirHorario(null,'taller')">🔧 Horario Taller</button>
       <button class="btn-secondary" style="flex:1;min-width:100px" onclick="abrirHorario(null,'oficina')">🏢 Horario Oficina</button>
       <button class="btn-secondary" style="flex:1;min-width:100px" onclick="abrirHorario(obrasData[0]?.id,'obra')">🏗 Horario Obra</button>
     </div>`;
+  if(!regs.length){ el.innerHTML = h + '<div class="empty"><div class="empty-icon">📍</div><div class="empty-title">Sin registros este día</div></div>'; return; }
 
-  if(!registrosHoy.length){
-    el.innerHTML = h + '<div class="empty"><div class="empty-icon">📍</div><div class="empty-title">Sin registros este día</div></div>';
-    return;
-  }
-
-  // Group by trabajador
   const byTrab = {};
-  registrosHoy.forEach(a=>{
-    if(!byTrab[a.trabajador_id]) byTrab[a.trabajador_id]=[];
-    byTrab[a.trabajador_id].push(a);
-  });
-
-  const conEntrada = Object.values(byTrab).filter(rs=>rs.some(r=>r.tipo==='entrada')).length;
-  const conSalida  = Object.values(byTrab).filter(rs=>rs.some(r=>r.tipo==='salida')).length;
-
+  regs.forEach(a=>{ (byTrab[a.trabajador_id] = byTrab[a.trabajador_id] || []).push(a); });
+  const vig = rs => rs.filter(r=>!r.anulado);
   h += `<div class="grid2" style="margin-bottom:16px">
-    <div class="card" style="margin-bottom:0;text-align:center">
-      <div class="card-label">ENTRADAS</div>
-      <div style="font-size:28px;font-weight:800;color:#5BC4C0">${conEntrada}</div>
-    </div>
-    <div class="card" style="margin-bottom:0;text-align:center">
-      <div class="card-label">SALIDAS</div>
-      <div style="font-size:28px;font-weight:800;color:#EF4444">${conSalida}</div>
-    </div>
+    <div class="card" style="margin-bottom:0;text-align:center"><div class="card-label">CON ENTRADA</div><div style="font-size:28px;font-weight:800;color:#5BC4C0">${Object.values(byTrab).filter(rs=>vig(rs).some(r=>r.tipo==='entrada')).length}</div></div>
+    <div class="card" style="margin-bottom:0;text-align:center"><div class="card-label">CON SALIDA</div><div style="font-size:28px;font-weight:800;color:#EF4444">${Object.values(byTrab).filter(rs=>vig(rs).some(r=>r.tipo==='salida')).length}</div></div>
   </div>`;
 
-  Object.entries(byTrab).forEach(([trabId, registros])=>{
-    const t = trabajadoresData.find(x=>x.id===trabId);
-    const nombre = t?.nombre || 'Desconocido';
-    const obra = t?.todos_proyectos ? 'Oficina' : (obrasData.find(o=>o.id===t?.obra_id)?.nombre||'—');
-
-    // Calc hours
-    const entrada = registros.find(r=>r.tipo==='entrada');
-    const salida  = registros.find(r=>r.tipo==='salida');
-    let horasTrab=0, horasExtra=0;
-    if(entrada&&salida){
-      const [eh,em]=entrada.hora.split(':').map(Number);
-      const [sh,sm]=salida.hora.split(':').map(Number);
-      horasTrab=Math.max(0,((sh*60+sm)-(eh*60+em))/60);
-      const area=t?.area||'campo';
-      let horario;
-      if(area==='taller') horario=horariosData.find(h=>h.tipo==='taller'&&!h.obra_id);
-      else if(area==='oficina') horario=horariosData.find(h=>h.tipo==='oficina'&&!h.obra_id);
-      else horario=horariosData.find(h=>h.obra_id===(t?.todos_proyectos?null:t?.obra_id));
-      if(horario){
-        const diaSemana=new Date(filtroFecha+'T12:00:00').getDay();
-        let hEnt,hSal;
-        if(diaSemana===6&&horario.sabado_especial&&horario.sabado_entrada){
-          const [a,b]=horario.sabado_entrada.split(':').map(Number);
-          const [c,d]=horario.sabado_salida.split(':').map(Number);
-          hEnt=a*60+b; hSal=c*60+d;
-        } else {
-          const [a,b]=horario.hora_entrada.split(':').map(Number);
-          const [c,d]=horario.hora_salida.split(':').map(Number);
-          hEnt=a*60+b; hSal=c*60+d;
-        }
-        horasExtra=Math.max(0,horasTrab-((hSal-hEnt)/60)-((horario.tolerancia_minutos||10)/60));
-      }
-    }
-
+  Object.entries(byTrab).forEach(([trabId, rs])=>{
+    const t = trabajadoresData.find(x=>x.id===trabId) || {};
+    const an = analizarDia(rs, t, ASIS.fecha);
     h += `<div class="card" style="margin-bottom:12px">
-      <div style="display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:12px">
-        <div>
-          <div style="font-size:15px;font-weight:800">${nombre}</div>
-          <div class="item-sub">${t?.puesto||'—'} · ${obra}</div>
-        </div>
+      <div style="display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:8px">
+        <div><div style="font-size:15px;font-weight:800">${escA(t.nombre||'Desconocido')}</div><div class="item-sub">${escA(t.cuadrilla||t.area||'—')}</div></div>
         <div style="text-align:right">
-          ${horasTrab>0?`<div style="font-size:16px;font-weight:800;color:var(--accent)">${horasTrab.toFixed(1)}h</div>`:''}
-          ${horasExtra>0?`<div style="font-size:11px;color:#F0A500;font-weight:700">+${horasExtra.toFixed(1)}h extra</div>`:''}
-        </div>
-      </div>`;
-
-    registros.forEach(r=>{
-      const foto = r.foto_base64;
-      const fotoEl = foto
-        ? `<img src="${foto}" style="width:56px;height:56px;border-radius:50%;object-fit:cover;border:2.5px solid ${tipoColor[r.tipo]||'var(--border)'};flex-shrink:0;transform:scaleX(-1)">`
-        : `<div style="width:56px;height:56px;border-radius:50%;border:2px dashed var(--border);background:var(--bg);display:flex;align-items:center;justify-content:center;font-size:24px;flex-shrink:0;color:var(--dim)">👤</div>`;
-      const gpsEl = r.lat
-        ? `<a href="https://maps.google.com/?q=${r.lat},${r.lng}" target="_blank" style="color:var(--accent);text-decoration:none;font-size:11px" id="addr-${r.id}">📍 Cargando...</a>`
-        : `<span style="font-size:11px;color:var(--dim)">Sin GPS</span>`;
-      h += `<div style="display:flex;align-items:center;gap:10px;padding:8px 0;border-top:1px solid var(--border)">
-        ${fotoEl}
-        <div style="flex:1">
+          ${an.mins>0?`<div style="font-size:16px;font-weight:800;color:var(--accent)">${hm(an.mins)} h</div>`:''}
+          ${an.retardo>0?`<div style="font-size:11px;color:#F0A500;font-weight:700">Retardo ${an.retardo} min</div>`:''}
+          ${an.sinSalida?`<div style="font-size:11px;color:#EF4444;font-weight:700">Sin salida</div>`:''}
+        </div></div>`;
+    rs.forEach(r=>{
+      const col = r.tipo==='entrada' ? '#5BC4C0' : '#EF4444';
+      const foto = r.foto_url || r.foto_base64;
+      const obra = (obrasData.find(o=>o.id===r.obra_id)||{});
+      const lejos = r.distancia_m != null && r.distancia_m > (obra.geo_radio_m||300);
+      const badges = [
+        r.origen==='sin_senal' ? `<span class="badge" style="background:rgba(240,165,0,.15);color:#F0A500">📶 sin señal · llegó ${new Date(r.recibido_at).toLocaleString('es-MX',{timeZone:'America/Mexico_City',day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'})}</span>` : '',
+        r.origen==='manual' ? `<span class="badge" style="background:rgba(77,142,255,.15);color:#4D8EFF">✍ manual · ${escA(r.creado_por||'')}: ${escA(r.motivo||'')}</span>` : '',
+        lejos ? `<span class="badge" style="background:rgba(239,68,68,.12);color:#EF4444">⚠ a ${Math.round(r.distancia_m)} m de la obra</span>` : ''
+      ].join(' ');
+      h += `<div style="display:flex;align-items:center;gap:10px;padding:8px 0;border-top:1px solid var(--border);${r.anulado?'opacity:.5':''}">
+        ${foto ? `<img src="${foto}" onclick="window.open(this.src)" style="cursor:pointer;width:56px;height:56px;border-radius:50%;object-fit:cover;border:2.5px solid ${col};flex-shrink:0;transform:scaleX(-1)">`
+               : `<div style="width:56px;height:56px;border-radius:50%;border:2px dashed var(--border);display:flex;align-items:center;justify-content:center;font-size:24px;flex-shrink:0;color:var(--dim)">👤</div>`}
+        <div style="flex:1;min-width:0">
           <div style="display:flex;justify-content:space-between;align-items:center">
-            <span style="font-size:13px;font-weight:700;color:${tipoColor[r.tipo]}">${tipoIcon[r.tipo]} ${r.tipo.charAt(0).toUpperCase()+r.tipo.slice(1)}</span>
-            <span style="font-size:14px;font-weight:800;color:var(--text)">${r.hora.slice(0,5)}</span>
+            <span style="font-size:13px;font-weight:700;color:${col};${r.anulado?'text-decoration:line-through':''}">${r.tipo==='entrada'?'🟢 Entrada':'🔴 Salida'}</span>
+            <span style="font-size:14px;font-weight:800;${r.anulado?'text-decoration:line-through':''}">${r.hora.slice(0,5)}</span>
           </div>
-          <div style="margin-top:3px">${gpsEl}</div>
-        </div>
-      </div>`;
+          <div style="font-size:11px;color:var(--dim);margin-top:2px">🏗 ${escA(obra.nombre||'Sin obra')}
+            ${r.lat?` · <a href="https://maps.google.com/?q=${r.lat},${r.lng}" target="_blank" style="color:var(--accent);text-decoration:none" id="addr-${r.id}">📍 Cargando...</a>`:' · Sin GPS'}</div>
+          <div style="margin-top:3px;display:flex;gap:4px;flex-wrap:wrap;font-size:10px">${badges}</div>
+          ${r.anulado?`<div style="font-size:11px;color:#EF4444;margin-top:3px">Anulado por ${escA(r.anulado_por||'')}: ${escA(r.anulado_motivo||'')}</div>`:''}
+          ${!r.anulado?`<div style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap">
+              <button class="nom-btn" style="font-size:11px;padding:4px 8px" onclick="asisAnular('${r.id}')">⊘ Anular</button>
+              ${(r.lat && r.obra_id && !(obra.geo_lat!=null))?`<button class="nom-btn" style="font-size:11px;padding:4px 8px" onclick="asisFijarObra('${r.id}')">📍 Fijar como ubicación de la obra</button>`:''}
+            </div>`:''}
+        </div></div>`;
     });
-
     h += `</div>`;
   });
-
   el.innerHTML = h;
-  // Reverse geocode
-  registrosHoy.filter(a=>a.lat&&a.lng).forEach(a=>resolverDireccion(a));
+  regs.filter(a=>a.lat&&a.lng).forEach(a=>resolverDireccion(a));
 }
 
+function asisSemanaHTML(regs){
+  const dias = [0,1,2,3,4,5,6].map(i=>sumaDias(ASIS.semana, i));
+  const nomD = ['Lun','Mar','Mié','Jue','Vie','Sáb','Dom'];
+  const max = jornadaMaxima(Number(ASIS.semana.slice(0,4)));
+  const filas = asisFilasSemana(regs, dias, max);
+  window._asisSemana = { dias, filas, max };
+  if(!filas.length) return '<div class="empty"><div class="empty-icon">📊</div><div class="empty-title">Sin registros esta semana</div></div>';
+  let h = `<div style="display:flex;gap:8px;margin-bottom:10px;flex-wrap:wrap;align-items:center">
+      <div class="item-sub" style="flex:1">Semana del ${dias[0]} al ${dias[6]} · jornada máxima ${max} h/semana</div>
+      <button class="nom-btn" onclick="asisExportarCSV()">⬇ Excel (CSV)</button>
+      <button class="nom-btn" onclick="asisImprimir()">🖨 Imprimir / PDF</button></div>
+    <div style="overflow-x:auto"><table class="nom-grid" style="font-size:11px"><thead><tr><th style="text-align:left">Trabajador</th>
+    ${dias.map((d,i)=>`<th>${nomD[i]}<br>${d.slice(8)}</th>`).join('')}<th>Total</th><th>Extra</th><th>Retardos</th></tr></thead><tbody>`;
+  filas.forEach(f=>{
+    h += `<tr><td style="text-align:left;white-space:nowrap"><b>${escA(f.nombre)}</b><br><span style="color:var(--dim)">${escA(f.cuadrilla)}</span></td>`;
+    f.dias.forEach(d=>{
+      h += `<td style="text-align:center;${d.sinSalida?'background:rgba(239,68,68,.10)':''}">${d.n? `${d.entrada||'—'}–${d.salida?d.salida.slice(0,5):'—'}<br><b>${d.mins?hm(d.mins):''}</b>${d.sinSalida?'<br><span style="color:#EF4444">sin salida</span>':''}${d.retardo?`<br><span style="color:#F0A500">+${d.retardo}′</span>`:''}` : ''}</td>`;
+    });
+    h += `<td style="text-align:center"><b>${hm(f.total)}</b></td><td style="text-align:center;${f.extra>0?'color:#F0A500;font-weight:800':''}">${f.extra>0?hm(f.extra):'—'}</td><td style="text-align:center">${f.retardos||'—'}</td></tr>`;
+  });
+  h += `</tbody></table></div>
+    <div class="item-sub" style="margin-top:8px">Las horas se cuentan por pares entrada→salida. "Sin salida" no suma horas hasta que se corrija. Extra = horas arriba de la jornada máxima de la semana.</div>`;
+  return h;
+}
+function asisFilasSemana(regs, dias, max){
+  const by = {};
+  regs.forEach(r=>{ (by[r.trabajador_id] = by[r.trabajador_id] || []).push(r); });
+  return Object.keys(by).map(id=>{
+    const t = trabajadoresData.find(x=>x.id===id) || {};
+    const ds = dias.map(d=>analizarDia(by[id].filter(r=>r.fecha===d), t, d));
+    const total = ds.reduce((s,d)=>s+d.mins,0);
+    return { nombre: t.nombre||'Desconocido', cuadrilla: t.cuadrilla||t.area||'', dias: ds, total,
+             extra: Math.max(0, total - max*60), retardos: ds.filter(d=>d.retardo>0).length,
+             sinSalida: ds.filter(d=>d.sinSalida).length };
+  }).sort((a,b)=> (a.cuadrilla+a.nombre).localeCompare(b.cuadrilla+b.nombre));
+}
+function asisExportarCSV(){
+  const s = window._asisSemana; if(!s) return;
+  const nomD = ['Lun','Mar','Mié','Jue','Vie','Sáb','Dom'];
+  const rows = [['Trabajador','Cuadrilla'].concat(s.dias.map((d,i)=>nomD[i]+' '+d+' entrada', ).flatMap((x,i)=>[x, nomD[i]+' '+s.dias[i]+' salida', nomD[i]+' '+s.dias[i]+' horas'])).concat(['Total horas','Horas extra (>'+s.max+' h)','Días con retardo','Días sin salida'])];
+  s.filas.forEach(f=>{
+    const r = [f.nombre, f.cuadrilla];
+    f.dias.forEach(d=>{ r.push(d.entrada||'', d.salida?d.salida.slice(0,5):'', d.mins?(d.mins/60).toFixed(2):''); });
+    r.push((f.total/60).toFixed(2), (f.extra/60).toFixed(2), f.retardos, f.sinSalida);
+    rows.push(r);
+  });
+  const csv = '﻿' + rows.map(r=>r.map(c=>'"'+String(c).replace(/"/g,'""')+'"').join(',')).join('\r\n');
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([csv], {type:'text/csv;charset=utf-8'}));
+  a.download = 'Registro de jornada ' + s.dias[0] + ' al ' + s.dias[6] + '.csv';
+  document.body.appendChild(a); a.click(); a.remove();
+}
+function asisImprimir(){
+  const s = window._asisSemana; if(!s) return;
+  const nomD = ['Lun','Mar','Mié','Jue','Vie','Sáb','Dom'];
+  const logo = (typeof LOGO_PROCEPAL!=='undefined' && LOGO_PROCEPAL) ? `<img src="${LOGO_PROCEPAL}" style="height:46px">` : '<b>PROCEPAL</b>';
+  let t = `<table><thead><tr><th>Trabajador</th>${s.dias.map((d,i)=>`<th>${nomD[i]} ${d.slice(8)}/${d.slice(5,7)}</th>`).join('')}<th>Total</th><th>Extra</th><th>Firma</th></tr></thead><tbody>`;
+  s.filas.forEach(f=>{
+    t += `<tr><td style="text-align:left"><b>${escA(f.nombre)}</b><br><small>${escA(f.cuadrilla)}</small></td>` +
+      f.dias.map(d=>`<td>${d.n?`${d.entrada||'—'}–${d.salida?d.salida.slice(0,5):'—'}<br><b>${d.mins?hm(d.mins):''}</b>${d.sinSalida?'<br><i>sin salida</i>':''}`:''}</td>`).join('') +
+      `<td><b>${hm(f.total)}</b></td><td>${f.extra>0?hm(f.extra):'—'}</td><td style="width:90px"></td></tr>`;
+  });
+  t += '</tbody></table>';
+  const w = window.open('', '_blank');
+  w.document.write(`<html><head><title>Registro de jornada ${s.dias[0]}</title><style>
+    body{font-family:Arial,sans-serif;font-size:11px;margin:18px} table{border-collapse:collapse;width:100%}
+    th,td{border:1px solid #999;padding:4px;text-align:center;vertical-align:middle} th{background:#0A1628;color:#fff}
+    .hd{display:flex;justify-content:space-between;align-items:center;border-bottom:3px solid #0A1628;padding-bottom:6px;margin-bottom:10px}
+    @page{size:letter landscape;margin:12mm}</style></head><body>
+    <div class="hd">${logo}<div style="text-align:right"><div style="font-size:16px;font-weight:bold">REGISTRO ELECTRÓNICO DE JORNADA</div>
+    <div>Semana del ${s.dias[0]} al ${s.dias[6]} · Jornada máxima ${s.max} h/semana</div></div></div>${t}
+    <p style="margin-top:10px;font-size:10px">Horas por pares entrada–salida registrados en el checador electrónico (hora del servidor). Las correcciones constan en el sistema con motivo y responsable.</p>
+    <script>window.onload=function(){window.print()}<\/script></body></html>`);
+  w.document.close();
+}
+
+// ── Correcciones (con motivo, sin borrar) ─────────────
+function asisModal(titulo, cuerpo, onOk){
+  let m = document.getElementById('asis-modal');
+  if(!m){ m = document.createElement('div'); m.id='asis-modal'; document.body.appendChild(m); }
+  m.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:3000;display:flex;align-items:center;justify-content:center;padding:16px';
+  m.innerHTML = `<div class="card" style="max-width:420px;width:100%;margin:0"><div style="font-weight:800;font-size:15px;margin-bottom:10px">${titulo}</div>${cuerpo}
+    <div style="display:flex;gap:8px;margin-top:12px"><button class="btn-secondary" style="flex:1" id="asis-m-no">Cancelar</button><button class="btn-primary" style="flex:1" id="asis-m-ok">Guardar</button></div></div>`;
+  document.getElementById('asis-m-no').addEventListener('click', ()=>{ m.style.display='none'; });
+  document.getElementById('asis-m-ok').addEventListener('click', async ()=>{ const b=document.getElementById('asis-m-ok'); b.disabled=true; b.textContent='Guardando...'; const ok = await onOk(); if(ok!==false) m.style.display='none'; else { b.disabled=false; b.textContent='Guardar'; } });
+}
+function asisAnular(id){
+  const r = (window._asisRegs||[]).find(x=>x.id===id); if(!r) return;
+  const t = trabajadoresData.find(x=>x.id===r.trabajador_id) || {};
+  asisModal('Anular registro', `<div class="item-sub" style="margin-bottom:8px">${escA(t.nombre||'')} · ${r.tipo} ${r.fecha} ${r.hora.slice(0,5)}. El registro no se borra: queda tachado con el motivo y tu nombre.</div>
+    <label class="form-label">Motivo (obligatorio)</label><textarea class="form-input" id="asis-motivo" rows="3" placeholder="Ej: checó dos veces por error"></textarea>`, async ()=>{
+    const mot = document.getElementById('asis-motivo').value.trim();
+    if(mot.length < 5){ showToast('Escribe el motivo', true); return false; }
+    try { await db('PATCH','asistencias?id=eq.'+id, { anulado:true, anulado_motivo:mot, anulado_por:(currentUser&&currentUser.nombre)||'Metaltek', anulado_at:new Date().toISOString() });
+          showToast('Registro anulado'); renderAsistencias(); }
+    catch(e){ showToast('Error: '+e.message, true); return false; }
+  });
+}
+function asisManual(){
+  const trabs = trabajadoresData.filter(t=>t.activo!==false).sort((a,b)=>String(a.nombre).localeCompare(b.nombre));
+  asisModal('Registro manual', `<div class="item-sub" style="margin-bottom:8px">Para olvidos o fallas del checador. Queda marcado como manual, con tu nombre y el motivo.</div>
+    <label class="form-label">Trabajador</label><select class="form-input" id="am-trab">${trabs.map(t=>`<option value="${t.id}">${escA(t.nombre)}</option>`).join('')}</select>
+    <div class="form-row"><div class="form-group"><label class="form-label">Tipo</label><select class="form-input" id="am-tipo"><option value="entrada">Entrada</option><option value="salida">Salida</option></select></div>
+    <div class="form-group"><label class="form-label">Fecha</label><input class="form-input" type="date" id="am-fecha" value="${ASIS.vista==='dia'?ASIS.fecha:hoyMX()}"></div>
+    <div class="form-group"><label class="form-label">Hora</label><input class="form-input" type="time" id="am-hora"></div></div>
+    <label class="form-label">Obra</label><select class="form-input" id="am-obra">${obrasData.map(o=>`<option value="${o.id}">${escA(o.nombre)}</option>`).join('')}</select>
+    <label class="form-label" style="margin-top:8px">Motivo (obligatorio)</label><textarea class="form-input" id="am-motivo" rows="2" placeholder="Ej: no tenía batería, el residente confirma la hora"></textarea>`, async ()=>{
+    const v = id=>document.getElementById(id).value;
+    if(!v('am-hora') || !v('am-fecha')){ showToast('Falta fecha u hora', true); return false; }
+    if(v('am-motivo').trim().length < 5){ showToast('Escribe el motivo', true); return false; }
+    try { await db('POST','asistencias', { trabajador_id:v('am-trab'), tipo:v('am-tipo'), fecha:v('am-fecha'), hora:v('am-hora')+':00', obra_id:v('am-obra')||null,
+            origen:'manual', motivo:v('am-motivo').trim(), creado_por:(currentUser&&currentUser.nombre)||'Metaltek' });
+          showToast('✅ Registro manual guardado'); renderAsistencias(); }
+    catch(e){ showToast('Error: '+e.message, true); return false; }
+  });
+}
+function asisFijarObra(id){
+  const r = (window._asisRegs||[]).find(x=>x.id===id); if(!r||!r.lat) return;
+  const o = obrasData.find(x=>x.id===r.obra_id) || {};
+  asisModal('Ubicación de la obra', `<div class="item-sub">Se usará la ubicación de este registro como el punto de <b>${escA(o.nombre||'la obra')}</b>. De aquí en adelante, los registros a más de <input class="form-input" id="af-radio" type="number" value="${o.geo_radio_m||300}" style="width:80px;display:inline-block"> m se marcarán como lejos de la obra.</div>`, async ()=>{
+    try { await db('PATCH','obras?id=eq.'+r.obra_id, { geo_lat:r.lat, geo_lng:r.lng, geo_radio_m: parseInt(document.getElementById('af-radio').value)||300 });
+          o.geo_lat = r.lat; o.geo_lng = r.lng; showToast('📍 Ubicación de la obra guardada'); renderAsistencias(); }
+    catch(e){ showToast('Error: '+e.message, true); return false; }
+  });
+}
 
 // ── HORARIOS ─────────────────────────────────────────
 function abrirHorario(obraId, tipo){
