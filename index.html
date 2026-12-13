@@ -5771,7 +5771,9 @@ function analizarDia(regs, t, fecha){
     const lab = (h.dias_laborales||[1,2,3,4,5]).indexOf(dow) >= 0 || (dow===6 && h.sabado_especial);
     if(lab && ent){ const tarde = minDe(entrada.hora) - minDe(ent) - (h.tolerancia_minutos||0); if(tarde > 0) retardo = tarde + (h.tolerancia_minutos||0); }
   }
-  return { mins, sinSalida, entrada: entrada ? entrada.hora.slice(0,5) : '', salida: (v.filter(r=>r.tipo==='salida').pop()||{}).hora, retardo, n: v.length };
+  const obras = [];
+  v.forEach(r=>{ if(r.obra_id){ const o = (obrasData.find(x=>x.id===r.obra_id)||{}).nombre || 'Obra'; if(obras.indexOf(o)<0) obras.push(o); } });
+  return { mins, sinSalida, entrada: entrada ? entrada.hora.slice(0,5) : '', salida: (v.filter(r=>r.tipo==='salida').pop()||{}).hora, retardo, n: v.length, obra: obras.join(' / ') || 'Sin obra' };
 }
 
 async function renderAsistencias(){
@@ -5889,7 +5891,7 @@ function asisSemanaHTML(regs){
   filas.forEach(f=>{
     h += `<tr><td style="text-align:left;white-space:nowrap"><b>${escA(f.nombre)}</b><br><span style="color:var(--dim)">${escA(f.cuadrilla)}</span></td>`;
     f.dias.forEach(d=>{
-      h += `<td style="text-align:center;${d.sinSalida?'background:rgba(239,68,68,.10)':''}">${d.n? `${d.entrada||'—'}–${d.salida?d.salida.slice(0,5):'—'}<br><b>${d.mins?hm(d.mins):''}</b>${d.sinSalida?'<br><span style="color:#EF4444">sin salida</span>':''}${d.retardo?`<br><span style="color:#F0A500">+${d.retardo}′</span>`:''}` : ''}</td>`;
+      h += `<td style="text-align:center;${d.sinSalida?'background:rgba(239,68,68,.10)':''}">${d.n? `${d.entrada||'—'}–${d.salida?d.salida.slice(0,5):'—'}<br><b>${d.mins?hm(d.mins):''}</b><br><span style="color:var(--accent);font-size:10px">🏗 ${escA(d.obra)}</span>${d.sinSalida?'<br><span style="color:#EF4444">sin salida</span>':''}${d.retardo?`<br><span style="color:#F0A500">+${d.retardo}′</span>`:''}` : ''}</td>`;
     });
     h += `<td style="text-align:center"><b>${hm(f.total)}</b></td><td style="text-align:center;${f.extra>0?'color:#F0A500;font-weight:800':''}">${f.extra>0?hm(f.extra):'—'}</td><td style="text-align:center">${f.retardos||'—'}</td></tr>`;
   });
@@ -5912,10 +5914,10 @@ function asisFilasSemana(regs, dias, max){
 function asisExportarCSV(){
   const s = window._asisSemana; if(!s) return;
   const nomD = ['Lun','Mar','Mié','Jue','Vie','Sáb','Dom'];
-  const rows = [['Trabajador','Cuadrilla'].concat(s.dias.map((d,i)=>nomD[i]+' '+d+' entrada', ).flatMap((x,i)=>[x, nomD[i]+' '+s.dias[i]+' salida', nomD[i]+' '+s.dias[i]+' horas'])).concat(['Total horas','Horas extra (>'+s.max+' h)','Días con retardo','Días sin salida'])];
+  const rows = [['Trabajador','Cuadrilla'].concat(s.dias.map((d,i)=>nomD[i]+' '+d+' entrada', ).flatMap((x,i)=>[x, nomD[i]+' '+s.dias[i]+' salida', nomD[i]+' '+s.dias[i]+' horas', nomD[i]+' '+s.dias[i]+' obra'])).concat(['Total horas','Horas extra (>'+s.max+' h)','Días con retardo','Días sin salida'])];
   s.filas.forEach(f=>{
     const r = [f.nombre, f.cuadrilla];
-    f.dias.forEach(d=>{ r.push(d.entrada||'', d.salida?d.salida.slice(0,5):'', d.mins?(d.mins/60).toFixed(2):''); });
+    f.dias.forEach(d=>{ r.push(d.entrada||'', d.salida?d.salida.slice(0,5):'', d.mins?(d.mins/60).toFixed(2):'', d.n?d.obra:''); });
     r.push((f.total/60).toFixed(2), (f.extra/60).toFixed(2), f.retardos, f.sinSalida);
     rows.push(r);
   });
@@ -5949,12 +5951,13 @@ function asisPdfBlob(){
   doc.setDrawColor(10,22,40); doc.setLineWidth(0.8); doc.line(10, 23, W-10, 23);
   const head = [['Trabajador'].concat(s.dias.map((d,i)=>nomD[i]+' '+d.slice(8)+'/'+d.slice(5,7))).concat(['Total','Extra','Firma'])];
   const body = s.filas.map(f=>[f.nombre+'\n'+f.cuadrilla].concat(f.dias.map(d=> d.n
-      ? (d.entrada||'—')+'–'+(d.salida?d.salida.slice(0,5):'—')+'\n'+(d.mins?hm(d.mins)+' h':'')+(d.sinSalida?'\nsin salida':'')
+      ? (d.entrada||'—')+'–'+(d.salida?d.salida.slice(0,5):'—')+'\n'+(d.mins?hm(d.mins)+' h':'')+'\n'+d.obra+(d.sinSalida?'\nsin salida':'')
       : '')).concat([hm(f.total), f.extra>0?hm(f.extra):'—', '']));
   doc.autoTable({ head, body, startY: 27, theme:'grid',
-    styles:{ fontSize:7.5, cellPadding:1.5, halign:'center', valign:'middle', lineColor:[150,150,150], lineWidth:0.2 },
+    styles:{ fontSize:7, cellPadding:1.5, halign:'center', valign:'middle', lineColor:[150,150,150], lineWidth:0.2 },
     headStyles:{ fillColor:[10,22,40], textColor:255, fontStyle:'bold' },
-    columnStyles:{ 0:{ halign:'left', cellWidth:38 }, 10:{ cellWidth:26, minCellHeight:11 } },
+    columnStyles:(function(){ const c = { 0:{ halign:'left', cellWidth:36 }, 8:{ cellWidth:13 }, 9:{ cellWidth:12 }, 10:{ cellWidth:24, minCellHeight:11 } };
+      const dia = (W - 20 - 36 - 13 - 12 - 24) / 7; for(let i=1;i<=7;i++) c[i] = { cellWidth: dia }; return c; })(),
     didParseCell: d=>{ if(d.section==='body' && String(d.cell.raw).indexOf('sin salida')>=0) d.cell.styles.textColor=[200,30,30]; }
   });
   const y = (doc.lastAutoTable ? doc.lastAutoTable.finalY : 40) + 6;
