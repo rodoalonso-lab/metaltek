@@ -11456,6 +11456,7 @@ return { montar:montar, calcular:calcular, recargar:function(){
         h += '<button class="nom-btn nom-btn-danger" data-nom="descartar">'
            + '↩ Cerrar sin cambios ('+pend+')</button>';
       }
+      if(!cerrada) h += '<button class="nom-btn" data-nom="horas-chk">⏱ Horas del checador</button>';
       h +=   '<button class="nom-btn" data-nom="agregar">+ Persona</button>';
       h +=   '<button class="nom-btn" data-nom="comprobantes">🖼 Comprobantes</button>';
       h +=   '<button class="nom-btn" data-nom="imprimir">🖨️ Imprimir</button>';
@@ -11711,6 +11712,7 @@ return { montar:montar, calcular:calcular, recargar:function(){
       else if(acc === 'seguro')   { NOM.editable = !NOM.editable; NOM.pintar(); }
       else if(acc === 'descartar') NOM.descartar();
       else if(acc === 'agregar')  NOM.agregarPersona();
+      else if(acc === 'horas-chk') NOM.traerHoras();
       else if(acc === 'cargar-personal') NOM.cargarPersonal();
       else if(acc === 'cerrar')   NOM.cambiarEstado('cerrada');
       else if(acc === 'abrir')    NOM.cambiarEstado('abierta');
@@ -11882,6 +11884,92 @@ return { montar:montar, calcular:calcular, recargar:function(){
       try { await db('PATCH','nom_renglon?id=eq.'+r.id, p); }
       catch(e){ showToast('No se guardó '+r.personal+': '+e.message, true); }
     }, 500);
+  };
+
+  // ── Horas extra desde el checador ───────────────────────────────
+  // Por dia contra el horario: cuenta lo trabajado despues de la hora de
+  // salida (en dia no laborable, todo lo trabajado). Cada dia se redondea a
+  // medias horas completas. La tarifa es la del renglon: no se toca.
+  function extraDelDia(regs, t, fecha){
+    var v = regs.filter(function(r){ return !r.anulado; })
+                .sort(function(a,b){ return minDe(a.hora)-minDe(b.hora); });
+    var ent = v.find(function(r){ return r.tipo==='entrada'; });
+    var h = horarioDe(t, ent && ent.obra_id);
+    var dow = new Date(fecha+'T12:00:00').getDay();
+    var sab = dow===6 && h && h.sabado_especial && h.sabado_salida;
+    var laboral = !!h && ((h.dias_laborales||[1,2,3,4,5]).indexOf(dow) >= 0 || sab);
+    var hSal = !h ? null : minDe(sab ? h.sabado_salida : h.hora_salida);
+    var mins = 0, abierta = null, sinSalida = false;
+    v.forEach(function(r){
+      if(r.tipo==='entrada'){ if(abierta) sinSalida = true; abierta = r; return; }
+      if(r.tipo==='salida' && abierta){
+        var e = minDe(abierta.hora), s = minDe(r.hora);
+        mins += laboral ? Math.max(0, s - Math.max(e, hSal)) : Math.max(0, s - e);
+        abierta = null;
+      }
+    });
+    if(abierta) sinSalida = true;
+    return { horas: Math.floor(mins/30)/2, mins: mins, laboral: laboral, sinSalida: sinSalida };
+  }
+
+  NOM.traerHoras = async function(){
+    var sem = NOM.sem;
+    if(!sem){ return; }
+    if(String(sem.estado).toLowerCase()==='cerrada'){ showToast('La semana está cerrada', true); return; }
+    var regs, hors, trabs;
+    try {
+      var res = await Promise.all([
+        db('GET','asistencias?select=trabajador_id,obra_id,tipo,fecha,hora,anulado&anulado=is.false&fecha=gte.'+sem.fecha_inicio+'&fecha=lte.'+sem.fecha_fin),
+        db('GET','horarios_proyecto?order=created_at'),
+        (typeof trabajadoresData!=='undefined' && trabajadoresData.length) ? Promise.resolve(trabajadoresData) : db('GET','trabajadores?select=id,nombre,area,cuadrilla')
+      ]);
+      regs = res[0]||[]; hors = res[1]||[]; trabs = res[2]||[];
+    } catch(e){ showToast('No se pudieron leer los registros: '+e.message, true); return; }
+    if(hors.length) horariosData = hors;
+    if(!regs.length){ showToast('El checador no tiene registros del '+sem.fecha_inicio+' al '+sem.fecha_fin, true); return; }
+
+    var porTrab = {};
+    regs.forEach(function(r){ (porTrab[r.trabajador_id] = porTrab[r.trabajador_id] || []).push(r); });
+    var dias = []; for(var i=0;i<7;i++) dias.push(sumaDias(sem.fecha_inicio, i));
+    var nomD = ['Lun','Mar','Mié','Jue','Vie','Sáb','Dom'];
+    var cambios = [], sinRenglon = [];
+    Object.keys(porTrab).forEach(function(tid){
+      var t = trabs.find(function(x){ return x.id===tid; }) || {};
+      var row = NOM.rows.find(function(r){ return r.trabajador_id===tid; })
+             || NOM.rows.find(function(r){ return String(r.personal).toUpperCase().trim()===String(t.nombre||'').toUpperCase().trim(); });
+      var det = dias.map(function(d){ return extraDelDia(porTrab[tid].filter(function(r){ return r.fecha===d; }), t, d); });
+      var total = det.reduce(function(s,x){ return s+x.horas; }, 0);
+      var txt = det.map(function(x,i){ return x.horas ? nomD[i]+' '+x.horas : ''; }).filter(Boolean).join(' · ');
+      var falt = det.filter(function(x){ return x.sinSalida; }).length;
+      if(!row){ sinRenglon.push(t.nombre||tid); return; }
+      cambios.push({ row: row, antes: n(row.horas), despues: total, txt: txt, falt: falt });
+    });
+    cambios.sort(function(a,b){ return String(a.row.personal).localeCompare(b.row.personal); });
+
+    var tabla = '<div style="max-height:320px;overflow:auto"><table style="width:100%;font-size:12px;border-collapse:collapse">'
+      + '<tr style="text-align:left;color:var(--dim)"><th>Persona</th><th style="text-align:right">Hoy</th><th style="text-align:right">Checador</th></tr>'
+      + cambios.map(function(c){
+          var dif = c.antes !== c.despues;
+          return '<tr style="border-top:1px solid var(--border)"><td style="padding:4px 0">'+esc(c.row.personal)
+            + (c.txt?'<br><span style="color:var(--dim);font-size:10px">'+c.txt+'</span>':'')
+            + (c.falt?'<br><span style="color:#EF4444;font-size:10px">'+c.falt+' día'+(c.falt>1?'s':'')+' sin salida (no cuenta)</span>':'')
+            + '</td><td style="text-align:right">'+c.antes+'</td><td style="text-align:right;'+(dif?'color:#F0A500;font-weight:800':'')+'">'+c.despues+'</td></tr>';
+        }).join('') + '</table></div>'
+      + (sinRenglon.length ? '<div style="font-size:11px;color:#EF4444;margin-top:6px">Con checadas pero sin renglón en esta nómina: '+sinRenglon.map(esc).join(', ')+'</div>' : '')
+      + '<div style="font-size:11px;color:var(--dim);margin-top:6px">Extra = tiempo después de la hora de salida del horario (en día no laborable, todo). Medias horas completas por día. Solo cambia HRS; la tarifa se queda igual. Quien no checó esa semana no se toca.</div>';
+
+    asisModal('⏱ Horas extra del checador · '+sem.fecha_inicio+' al '+sem.fecha_fin, tabla, async function(){
+      NOM.editable = true;
+      cambios.forEach(function(c){
+        if(c.antes === c.despues) return;
+        c.row.horas = c.despues;
+        recalcular(c.row);
+        NOM.guardar(c.row);
+      });
+      NOM.pintar();
+      var nc = cambios.filter(function(c){ return c.antes!==c.despues; }).length;
+      showToast('⏱ Horas extra actualizadas en '+nc+' renglón'+(nc===1?'':'es'));
+    });
   };
 
   // ── Nueva semana ────────────────────────────────────────────────
