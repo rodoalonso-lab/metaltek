@@ -5878,11 +5878,12 @@ function asisSemanaHTML(regs){
   const max = jornadaMaxima(Number(ASIS.semana.slice(0,4)));
   const filas = asisFilasSemana(regs, dias, max);
   window._asisSemana = { dias, filas, max };
+  asisCargarLibsPDF().catch(()=>{});
   if(!filas.length) return '<div class="empty"><div class="empty-icon">📊</div><div class="empty-title">Sin registros esta semana</div></div>';
   let h = `<div style="display:flex;gap:8px;margin-bottom:10px;flex-wrap:wrap;align-items:center">
       <div class="item-sub" style="flex:1">Semana del ${dias[0]} al ${dias[6]} · jornada máxima ${max} h/semana</div>
       <button class="nom-btn" onclick="asisExportarCSV()">⬇ Excel (CSV)</button>
-      <button class="nom-btn" onclick="asisImprimir()">🖨 Imprimir / PDF</button></div>
+      <button class="nom-btn" onclick="asisImprimir()">📄 PDF (imprimir / compartir)</button></div>
     <div style="overflow-x:auto"><table class="nom-grid" style="font-size:11px"><thead><tr><th style="text-align:left">Trabajador</th>
     ${dias.map((d,i)=>`<th>${nomD[i]}<br>${d.slice(8)}</th>`).join('')}<th>Total</th><th>Extra</th><th>Retardos</th></tr></thead><tbody>`;
   filas.forEach(f=>{
@@ -5924,38 +5925,61 @@ function asisExportarCSV(){
   a.download = 'Registro de jornada ' + s.dias[0] + ' al ' + s.dias[6] + '.csv';
   document.body.appendChild(a); a.click(); a.remove();
 }
-function asisImprimir(){
-  const s = window._asisSemana; if(!s) return;
+// El PDF se genera en el teléfono/compu con jsPDF y se comparte o descarga.
+// Antes se usaba window.print(), que en el celular saca de la app.
+var _asisPdfLibs = null;
+function asisCargarLibsPDF(){
+  if(window.jspdf && window.jspdf.jsPDF && window.jspdf.jsPDF.API.autoTable) return Promise.resolve();
+  if(_asisPdfLibs) return _asisPdfLibs;
+  const cargar = src => new Promise((ok, mal)=>{ const sc = document.createElement('script'); sc.src = src; sc.onload = ok; sc.onerror = ()=>mal(new Error('No se pudo cargar '+src)); document.head.appendChild(sc); });
+  _asisPdfLibs = cargar('https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js')
+    .then(()=>cargar('https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js'))
+    .catch(e=>{ _asisPdfLibs = null; throw e; });
+  return _asisPdfLibs;
+}
+function asisPdfBlob(){
+  const s = window._asisSemana;
   const nomD = ['Lun','Mar','Mié','Jue','Vie','Sáb','Dom'];
-  const logo = (typeof LOGO_PROCEPAL!=='undefined' && LOGO_PROCEPAL) ? `<img src="${LOGO_PROCEPAL}" style="height:46px">` : '<b>PROCEPAL</b>';
-  let t = `<table><thead><tr><th>Trabajador</th>${s.dias.map((d,i)=>`<th>${nomD[i]} ${d.slice(8)}/${d.slice(5,7)}</th>`).join('')}<th>Total</th><th>Extra</th><th>Firma</th></tr></thead><tbody>`;
-  s.filas.forEach(f=>{
-    t += `<tr><td style="text-align:left"><b>${escA(f.nombre)}</b><br><small>${escA(f.cuadrilla)}</small></td>` +
-      f.dias.map(d=>`<td>${d.n?`${d.entrada||'—'}–${d.salida?d.salida.slice(0,5):'—'}<br><b>${d.mins?hm(d.mins):''}</b>${d.sinSalida?'<br><i>sin salida</i>':''}`:''}</td>`).join('') +
-      `<td><b>${hm(f.total)}</b></td><td>${f.extra>0?hm(f.extra):'—'}</td><td style="width:90px"></td></tr>`;
+  const doc = new window.jspdf.jsPDF({ orientation:'landscape', unit:'mm', format:'letter' });
+  const W = doc.internal.pageSize.getWidth();
+  try { if(typeof LOGO_PROCEPAL!=='undefined' && LOGO_PROCEPAL){ const p = doc.getImageProperties(LOGO_PROCEPAL); const h = 13; doc.addImage(LOGO_PROCEPAL, 'JPEG', 10, 8, h*p.width/p.height, h); } } catch(e){}
+  doc.setFont('helvetica','bold'); doc.setFontSize(13); doc.text('REGISTRO ELECTRÓNICO DE JORNADA', W-10, 13, {align:'right'});
+  doc.setFont('helvetica','normal'); doc.setFontSize(9);
+  doc.text('Semana del '+s.dias[0]+' al '+s.dias[6]+'  |  Jornada máxima '+s.max+' h/semana', W-10, 18, {align:'right'});
+  doc.setDrawColor(10,22,40); doc.setLineWidth(0.8); doc.line(10, 23, W-10, 23);
+  const head = [['Trabajador'].concat(s.dias.map((d,i)=>nomD[i]+' '+d.slice(8)+'/'+d.slice(5,7))).concat(['Total','Extra','Firma'])];
+  const body = s.filas.map(f=>[f.nombre+'\n'+f.cuadrilla].concat(f.dias.map(d=> d.n
+      ? (d.entrada||'—')+'–'+(d.salida?d.salida.slice(0,5):'—')+'\n'+(d.mins?hm(d.mins)+' h':'')+(d.sinSalida?'\nsin salida':'')
+      : '')).concat([hm(f.total), f.extra>0?hm(f.extra):'—', '']));
+  doc.autoTable({ head, body, startY: 27, theme:'grid',
+    styles:{ fontSize:7.5, cellPadding:1.5, halign:'center', valign:'middle', lineColor:[150,150,150], lineWidth:0.2 },
+    headStyles:{ fillColor:[10,22,40], textColor:255, fontStyle:'bold' },
+    columnStyles:{ 0:{ halign:'left', cellWidth:38 }, 10:{ cellWidth:26, minCellHeight:11 } },
+    didParseCell: d=>{ if(d.section==='body' && String(d.cell.raw).indexOf('sin salida')>=0) d.cell.styles.textColor=[200,30,30]; }
   });
-  t += '</tbody></table>';
-  // Se imprime dentro de la app (misma vista previa que requisiciones):
-  // abrir otra ventana sacaba al usuario de la app en el celular.
-  const doc = document.getElementById('pdf-doc');
-  doc.innerHTML = `<style>
-      @page{size:letter landscape;margin:10mm}
-      .rj{font-family:Arial,sans-serif;font-size:10px;color:#111}
-      .rj table{border-collapse:collapse;width:100%}
-      .rj th,.rj td{border:1px solid #999;padding:3px;text-align:center;vertical-align:middle}
-      .rj th{background:#0A1628;color:#fff;-webkit-print-color-adjust:exact;print-color-adjust:exact}
-      .rj .hd{display:flex;justify-content:space-between;align-items:center;border-bottom:3px solid #0A1628;padding-bottom:6px;margin-bottom:10px}
-      .rj .scroll{overflow-x:auto}
-      @media print{.rj .scroll{overflow:visible}}
-    </style>
-    <div class="rj">
-      <div class="hd">${logo}<div style="text-align:right"><div style="font-size:15px;font-weight:bold">REGISTRO ELECTRÓNICO DE JORNADA</div>
-      <div>Semana del ${s.dias[0]} al ${s.dias[6]} · Jornada máxima ${s.max} h/semana</div></div></div>
-      <div class="scroll">${t}</div>
-      <p style="margin-top:10px;font-size:9px">Horas por pares entrada–salida registrados en el checador electrónico (hora del servidor). Las correcciones constan en el sistema con motivo y responsable.</p>
-    </div>`;
-  const ov = document.getElementById('pdf-preview-overlay');
-  ov.classList.add('open'); ov.scrollTop = 0;
+  const y = (doc.lastAutoTable ? doc.lastAutoTable.finalY : 40) + 6;
+  doc.setFontSize(7.5); doc.setTextColor(90);
+  doc.text('Horas por pares entrada–salida registrados en el checador electrónico (hora del servidor). Las correcciones constan en el sistema con motivo y responsable.', 10, y);
+  doc.text('Generado '+new Date().toLocaleString('es-MX',{timeZone:'America/Mexico_City'}), 10, y+4);
+  return doc.output('blob');
+}
+async function asisImprimir(){
+  const s = window._asisSemana; if(!s) return;
+  try { await asisCargarLibsPDF(); } catch(e){ showToast('No se pudo preparar el PDF: revisa tu conexión', true); return; }
+  const nombre = 'Registro de jornada '+s.dias[0]+' al '+s.dias[6]+'.pdf';
+  const blob = asisPdfBlob();
+  const file = new File([blob], nombre, { type:'application/pdf' });
+  // En el celular: menú de compartir (guardar, WhatsApp, Drive, imprimir).
+  if(navigator.canShare && navigator.canShare({ files:[file] })){
+    try { await navigator.share({ files:[file], title: nombre }); return; }
+    catch(e){ if(e && e.name==='AbortError') return; }
+  }
+  // En la compu (o si no se puede compartir): se descarga el archivo.
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob); a.download = nombre;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(()=>URL.revokeObjectURL(a.href), 30000);
+  showToast('📄 PDF descargado: '+nombre);
 }
 
 // ── Correcciones (con motivo, sin borrar) ─────────────
